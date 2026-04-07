@@ -2,6 +2,11 @@ target/
 logs/
 
 # KEYS
+keys/
+
+# toml
 *.toml
 !Cargo.toml
-!my_wallet_config.toml
+!alice_wallet_config.toml
+
+*.cbor

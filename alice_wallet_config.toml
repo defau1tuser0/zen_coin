@@ -1,0 +1,17 @@
+default_node = "127.0.0.1:9000"
+
+[[my_keys]]
+public = "keys/alice.pub.pem"        #your pub key path
+private = "keys/alice.priv.cbor"     #your private key path
+
+[[contacts]]
+name = "alice"
+key = "keys/alice.pub.pem"
+
+[[contacts]]
+name = "bob"                #other pub key name
+key = "keys/bob.pub.pem"    #their path
+
+[fee_config]
+fee_type = "Percent"
+value = 0.1
