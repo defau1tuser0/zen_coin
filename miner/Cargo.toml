@@ -1,0 +1,11 @@
+[package]
+name = "miner"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+tokio = { version = "1.51.0", features = ["full"] }
+zen_coin_lib = { path = "../lib" }
+anyhow = "1.0.86"
+clap = { version = "4.5.8", features = ["derive"] }
+flume = "0.11.0"
