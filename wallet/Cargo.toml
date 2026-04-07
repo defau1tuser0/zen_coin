@@ -7,7 +7,7 @@ edition = "2024"
 anyhow = "1.0.86"
 clap = { version = "4.5.8", features = ["derive"] }
 crossbeam-skiplist = "0.1.3"
-cursive = "0.20.0"
+cursive = { version = "0.20", default-features = false, features = ["pancurses-backend"] }
 kanal = "0.1.0-pre8"
 serde = { version = "1.0.204", features = ["derive"] }
 text-to-ascii-art = "0.1.9"
