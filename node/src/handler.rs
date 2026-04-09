@@ -199,7 +199,7 @@ pub async fn handle_connection(mut socket: TcpStream) {
                 let miner_fees = match block.calculate_miner_fees(blockchain.utxos()) {
                     Ok(fees) => fees,
                     Err(e) => {
-                        eprintln!("{e}");
+                        eprintln!("FEE CALC FAILED: {e}");
                         return;
                     }
                 };

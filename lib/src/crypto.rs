@@ -47,6 +47,14 @@ impl PrivateKey {
     }
 }
 
+impl PublicKey {
+    pub fn to_pem_string(&self) -> String {
+        self.0
+            .to_public_key_pem(Default::default())
+            .expect("failed to encode public key")
+    }
+}
+
 impl Saveable for PrivateKey {
     fn load<I: Read>(reader: I) -> IoResult<Self> {
         ciborium::de::from_reader(reader)
