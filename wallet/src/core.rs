@@ -231,6 +231,14 @@ impl Core {
                 }
                 inputs.push(zen_coin_lib::types::TransactionInput {
                     prev_transaction_output_hash: utxo.hash(),
+                    public_key: self
+                        .utxos
+                        .my_keys
+                        .iter()
+                        .find(|k| k.public == *pubkey)
+                        .unwrap()
+                        .public
+                        .clone(),
                     signature: zen_coin_lib::crypto::Signature::sign_output(
                         &utxo.hash(),
                         &self
@@ -260,14 +268,14 @@ impl Core {
         let mut outputs = vec![TransactionOutput {
             value: amount,
             unique_id: uuid::Uuid::new_v4(),
-            pubkey: recipient.clone(),
+            pubkey_hash: recipient.hash(),
         }];
 
         if input_sum > total_amount {
             outputs.push(TransactionOutput {
                 value: input_sum - total_amount,
                 unique_id: uuid::Uuid::new_v4(),
-                pubkey: self.utxos.my_keys[0].public.clone(),
+                pubkey_hash: self.utxos.my_keys[0].public.hash(),
             });
         }
 

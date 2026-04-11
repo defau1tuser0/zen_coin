@@ -58,7 +58,7 @@ pub async fn handle_connection(mut socket: TcpStream) {
                 let utxos = blockchain
                     .utxos()
                     .iter()
-                    .filter(|(_, (_, txout))| txout.pubkey == key)
+                    .filter(|(_, (_, txout))| txout.pubkey_hash == key.hash())
                     .map(|(_, (marked, txout))| (txout.clone(), *marked))
                     .collect::<Vec<_>>();
 
@@ -172,7 +172,7 @@ pub async fn handle_connection(mut socket: TcpStream) {
                     Transaction {
                         inputs: vec![],
                         outputs: vec![TransactionOutput {
-                            pubkey,
+                            pubkey_hash: pubkey.hash(),
                             unique_id: Uuid::new_v4(),
                             value: 0,
                         }],

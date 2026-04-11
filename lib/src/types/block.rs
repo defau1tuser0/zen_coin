@@ -83,10 +83,12 @@ impl Block {
                 if inputs.contains_key(&input.prev_transaction_output_hash) {
                     return Err(ZenError::InvalidTransaction);
                 }
-                // check if the signature is valid
+                if input.public_key.hash() != prev_output.pubkey_hash {
+                    return Err(ZenError::InvalidTransaction);
+                }
                 if !input
                     .signature
-                    .verify(&input.prev_transaction_output_hash, &prev_output.pubkey)
+                    .verify(&input.prev_transaction_output_hash, &input.public_key)
                 {
                     return Err(ZenError::InvalidSignature);
                 }

@@ -53,6 +53,10 @@ impl PublicKey {
             .to_public_key_pem(Default::default())
             .expect("failed to encode public key")
     }
+
+    pub fn hash(&self) -> Hash {
+        Hash::hash(&self.to_pem_string())
+    }
 }
 
 impl Saveable for PrivateKey {

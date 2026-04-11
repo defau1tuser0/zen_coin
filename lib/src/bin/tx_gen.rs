@@ -17,7 +17,7 @@ fn main() {
         vec![TransactionOutput {
             unique_id: Uuid::new_v4(),
             value: zen_coin_lib::INITIAL_REWARD * 10u64.pow(8),
-            pubkey: private_key.public_key(),
+            pubkey_hash: private_key.public_key().hash(),
         }],
     );
     transaction
