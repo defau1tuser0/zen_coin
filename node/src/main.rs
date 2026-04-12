@@ -5,6 +5,7 @@ use static_init::dynamic;
 use anyhow::Result;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::RwLock;
+use tokio::signal;
 
 use zen_coin_lib::types::Blockchain;
 
@@ -85,13 +86,28 @@ async fn main() -> Result<()> {
 
     // start a task to periodically cleanup the mempool
     // normally, you would want to keep and join the handle
-    tokio::spawn(util::cleanup());
+    let cleanup_task = tokio::spawn(util::cleanup());
 
     // and a task to periodically save the blockchain
-    tokio::spawn(util::save(blockchain_file.clone()));
+    let save_task = tokio::spawn(util::save(blockchain_file.clone()));
 
     loop {
-        let (socket, _) = listener.accept().await?;
-        tokio::spawn(handler::handle_connection(socket));
+        tokio::select! {
+            accept_result = listener.accept() => {
+                let (socket, _) = accept_result?;
+                tokio::spawn(handler::handle_connection(socket));
+            }
+            ctrl_c_result = signal::ctrl_c() => {
+                ctrl_c_result?;
+                println!("shutdown signal received");
+                cleanup_task.abort();
+                save_task.abort();
+                util::save_now(&blockchain_file).await?;
+                println!("node shutdown complete");
+                break;
+            }
+        }
     }
+
+    Ok(())
 }

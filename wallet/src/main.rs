@@ -1,8 +1,8 @@
 // main.rs
 use anyhow::Result;
-use clap::{Parser, Subcommand};
+use clap::Parser;
 use cursive::views::TextContent;
-use tracing::{debug, info};
+use tracing::info;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -14,27 +14,16 @@ mod util;
 
 use core::Core;
 use tasks::{handle_transactions, ui_task, update_balance, update_utxos};
-use util::{big_mode_zen, generate_dummy_config, setup_panic_hook, setup_tracing};
+use util::{big_mode_zen, setup_panic_hook, setup_tracing};
 
 #[derive(Parser)]
 #[command(author, version, about, long_about = None)]
 struct Cli {
-    #[command(subcommand)]
-    command: Option<Commands>,
-
     #[arg(short, long, value_name = "FILE", default_value_os_t = PathBuf::from("wallet_config.toml"))]
     config: PathBuf,
 
     #[arg(short, long, value_name = "ADDRESS")]
     node: Option<String>,
-}
-
-#[derive(Subcommand)]
-enum Commands {
-    GenerateConfig {
-        #[arg(short, long, value_name = "FILE", default_value_os_t = PathBuf::from("wallet_config.toml"))]
-        output: PathBuf,
-    },
 }
 
 #[tokio::main]
@@ -45,14 +34,6 @@ async fn main() -> Result<()> {
     info!("Starting wallet application");
 
     let cli = Cli::parse();
-
-    match &cli.command {
-        Some(Commands::GenerateConfig { output }) => {
-            debug!("Generating dummy config at: {:?}", output);
-            return generate_dummy_config(output);
-        }
-        None => (),
-    }
 
     info!("Loading config from: {:?}", cli.config);
     let mut core = Core::load(cli.config.clone()).await?;

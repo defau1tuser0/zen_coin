@@ -6,6 +6,7 @@ use std::sync::{
 };
 use std::thread;
 use tokio::net::TcpStream;
+use tokio::signal;
 use tokio::sync::Mutex;
 use tokio::time::{Duration, interval};
 use zen_coin_lib::crypto::PublicKey;
@@ -27,6 +28,7 @@ struct Miner {
     stream: Mutex<TcpStream>,
     current_template: Arc<std::sync::Mutex<Option<Block>>>,
     mining: Arc<AtomicBool>,
+    running: Arc<AtomicBool>,
     mined_block_sender: flume::Sender<Block>,
     mined_block_receiver: flume::Receiver<Block>,
 }
@@ -40,13 +42,14 @@ impl Miner {
             stream: Mutex::new(stream),
             current_template: Arc::new(std::sync::Mutex::new(None)),
             mining: Arc::new(AtomicBool::new(false)),
+            running: Arc::new(AtomicBool::new(true)),
             mined_block_sender,
             mined_block_receiver,
         })
     }
 
     async fn run(&self) -> Result<()> {
-        self.spawn_mining_thread();
+        let mining_thread = self.spawn_mining_thread();
 
         let mut template_interval = interval(Duration::from_secs(5));
 
@@ -60,17 +63,32 @@ impl Miner {
                 Ok(mined_block) = receiver_clone.recv_async() => {
                     self.submit_block(mined_block).await?;
                 }
+                ctrl_c_result = signal::ctrl_c() => {
+                    ctrl_c_result?;
+                    println!("shutdown signal received");
+                    self.running.store(false, Ordering::Relaxed);
+                    self.mining.store(false, Ordering::Relaxed);
+                    break;
+                }
             }
         }
+
+        mining_thread
+            .join()
+            .map_err(|_| anyhow!("mining thread panicked"))?;
+
+        println!("miner shutdown complete");
+        Ok(())
     }
 
     fn spawn_mining_thread(&self) -> thread::JoinHandle<()> {
         let template = self.current_template.clone();
         let mining = self.mining.clone();
+        let running = self.running.clone();
         let sender = self.mined_block_sender.clone();
 
         thread::spawn(move || {
-            loop {
+            while running.load(Ordering::Relaxed) {
                 if mining.load(Ordering::Relaxed) {
                     if let Some(mut block) = template.lock().unwrap().clone() {
                         println!("Mining block with target: {}", block.header.target);

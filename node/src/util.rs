@@ -145,3 +145,10 @@ pub async fn save(name: String) {
         blockchain.save_to_file(name.clone()).unwrap();
     }
 }
+
+pub async fn save_now(name: &str) -> Result<()> {
+    println!("saving blockchain to drive...");
+    let blockchain = crate::BLOCKCHAIN.read().await;
+    blockchain.save_to_file(name)?;
+    Ok(())
+}

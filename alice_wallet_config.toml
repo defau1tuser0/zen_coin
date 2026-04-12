@@ -6,11 +6,15 @@ private = "keys/alice.priv.cbor"     #your private key path
 
 [[contacts]]
 name = "alice"
-key = "keys/alice.pub.pem"
+address = "87bd6ee6ad4209ded3212dca56c480d61f649ddc05a888e867e180eda10a9ce6"
 
 [[contacts]]
-name = "bob"                #other pub key name
-key = "keys/bob.pub.pem"    #their path
+name = "bob"
+address = "11a7498889e92f8c3ec5f57d5af34347b4d6c186fcee10deb0f572a9bedcd5f4"
+
+[[contacts]]
+name = "charlie"
+address = "4bdc1a807996374b264108a878a170e44530ba9e6c64e6508f8225274ab4c7fc"
 
 [fee_config]
 fee_type = "Percent"

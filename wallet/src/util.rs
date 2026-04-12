@@ -31,33 +31,6 @@ pub fn setup_panic_hook() {
     }));
 }
 
-/// Generate a dummy config
-pub fn generate_dummy_config(path: &PathBuf) -> Result<()> {
-    let dummy_config = Config {
-        my_keys: vec![],
-        contacts: vec![
-            Recipient {
-                name: "Alice".to_string(),
-                key: PathBuf::from("alice.pub.pem"),
-            },
-            Recipient {
-                name: "Bob".to_string(),
-                key: PathBuf::from("bob.pub.pem"),
-            },
-        ],
-        default_node: "127.0.0.1:9000".to_string(),
-        fee_config: FeeConfig {
-            fee_type: FeeType::Percent,
-            value: 0.1,
-        },
-    };
-
-    let config_str = toml::to_string_pretty(&dummy_config)?;
-    std::fs::write(path, config_str)?;
-    info!("Dummy config generated at: {}", path.display());
-    Ok(())
-}
-
 /// Convert satoshis to a zen string
 pub fn z_to_zen(z: u64) -> String {
     let zen = z as f64 / 100_000_000.0;

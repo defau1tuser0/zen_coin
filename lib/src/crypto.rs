@@ -55,7 +55,7 @@ impl PublicKey {
     }
 
     pub fn hash(&self) -> Hash {
-        Hash::hash(&self.to_pem_string())
+        Hash::hash_bytes(self.to_pem_string().as_bytes())
     }
 }
 

@@ -29,25 +29,25 @@ struct LoadedKey {
     private: PrivateKey,
 }
 
-/// Represent a recipient with a name and a path to their public key.
+/// Represent a recipient with a name and their address.
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Recipient {
     pub name: String,
-    pub key: PathBuf,
+    pub address: String,
 }
 
-/// Represent a loaded recipient with their actual public key.
+/// Represent a loaded recipient with their actual public key hash.
 #[derive(Clone)]
 pub struct LoadedRecipient {
-    pub key: PublicKey,
+    pub hash: zen_coin_lib::sha256::Hash,
 }
 
 impl Recipient {
-    /// Load the recipient's public key from file.
+    /// Load the recipient's public key hash from their address.
     pub fn load(&self) -> Result<LoadedRecipient> {
-        debug!("Loading recipient key from: {:?}", self.key);
-        let key = PublicKey::load_from_file(&self.key)?;
-        Ok(LoadedRecipient { key })
+        let hash = zen_coin_lib::sha256::Hash::from_hex(&self.address)
+            .map_err(|e| anyhow::anyhow!("Invalid address for recipient {}: {}", self.name, e))?;
+        Ok(LoadedRecipient { hash })
     }
 }
 
@@ -178,16 +178,21 @@ impl Core {
     /// Prepare and send a transaction asynchronously.
     pub fn send_transaction_async(&self, recipient: &str, amount: u64) -> Result<()> {
         info!("Preparing to send {} satoshis to {}", amount, recipient);
-        let recipient_key = self
-            .config
-            .contacts
-            .iter()
-            .find(|r| r.name == recipient)
-            .ok_or_else(|| anyhow::anyhow!("Recipient not found"))?
-            .load()?
-            .key;
+        
+        // Try to parse as direct address first, then fallback to contact name
+        let recipient_hash = if let Ok(hash) = zen_coin_lib::sha256::Hash::from_hex(recipient) {
+            hash
+        } else {
+            self.config
+                .contacts
+                .iter()
+                .find(|r| r.name == recipient)
+                .ok_or_else(|| anyhow::anyhow!("Recipient name not found or invalid address format"))?
+                .load()?
+                .hash
+        };
 
-        let transaction = self.create_transaction(&recipient_key, amount)?;
+        let transaction = self.create_transaction(&recipient_hash, amount)?;
 
         debug!("Sending transaction asynchronously");
         self.tx_sender.send(transaction)?;
@@ -207,10 +212,10 @@ impl Core {
     }
 
     /// Create a new transaction.
-    pub fn create_transaction(&self, recipient: &PublicKey, amount: u64) -> Result<Transaction> {
+    pub fn create_transaction(&self, recipient_hash: &zen_coin_lib::sha256::Hash, amount: u64) -> Result<Transaction> {
         debug!(
-            "Creating transaction for {} satoshis to {:?}",
-            amount, recipient
+            "Creating transaction for {} satoshis to address {}",
+            amount, recipient_hash
         );
         let fee = self.calculate_fee(amount);
         let total_amount = amount + fee;
@@ -268,7 +273,7 @@ impl Core {
         let mut outputs = vec![TransactionOutput {
             value: amount,
             unique_id: uuid::Uuid::new_v4(),
-            pubkey_hash: recipient.hash(),
+            pubkey_hash: recipient_hash.clone(),
         }];
 
         if input_sum > total_amount {

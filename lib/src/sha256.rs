@@ -18,13 +18,26 @@ impl Hash {
                 e
             );
         }
-        let hash = digest(&serialized);
-        let hash_bytes = hex::decode(hash).unwrap();
-        let hash_array: [u8; 32] = hash_bytes.as_slice().try_into().unwrap();
+        Self::hash_bytes(&serialized)
+    }
+
+    pub fn hash_bytes(data: &[u8]) -> Self {
+        let hash = digest(data);
+        let hash_bytes = hex::decode(hash).expect("Failed to decode hex hash");
         let mut buf = [0u8; 32];
         buf.copy_from_slice(&hash_bytes);
 
         Hash(U256::from_big_endian(&buf))
+    }
+
+    pub fn from_hex(hex_str: &str) -> core::result::Result<Self, String> {
+        let bytes = hex::decode(hex_str).map_err(|e| e.to_string())?;
+        if bytes.len() != 32 {
+            return Err("Invalid hash length".to_string());
+        }
+        let mut buf = [0u8; 32];
+        buf.copy_from_slice(&bytes);
+        Ok(Hash(U256::from_big_endian(&buf)))
     }
     // check if a hash matches a target
     pub fn matches_target(&self, target: U256) -> bool {
