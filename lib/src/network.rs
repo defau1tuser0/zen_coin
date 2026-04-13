@@ -1,4 +1,5 @@
 use crate::crypto::PublicKey;
+use crate::sha256::Hash;
 use crate::types::{Block, Transaction, TransactionOutput};
 use serde::{Deserialize, Serialize};
 use std::io::{Error as IoError, Read, Write};
@@ -6,10 +7,13 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub enum Message {
-    /// Fetch all UTXOs belonging to a public key
+    /// Fetch all UTXOs belonging to a public key (LEGACY)
     FetchUTXOs(PublicKey),
 
-    /// UTXOs belonging to a public key. Bool determines if marked
+    /// Fetch all UTXOs belonging to a public key hash (address)
+    FetchUTXOsByHash(Hash),
+
+    /// UTXOs belonging to a address. Bool determines if marked
     UTXOs(Vec<(TransactionOutput, bool)>),
 
     /// Send a transaction to the network
@@ -20,8 +24,13 @@ pub enum Message {
 
     /// Ask the node to prepare the optimal block template
     /// with the coinbase transaction paying the specified
-    /// public key
+    /// public key (LEGACY)
     FetchTemplate(PublicKey),
+
+    /// Ask the node to prepare the optimal block template
+    /// with the coinbase transaction paying the specified
+    /// address (public key hash)
+    FetchTemplateByHash(Hash),
 
     /// The template
     Template(Block),

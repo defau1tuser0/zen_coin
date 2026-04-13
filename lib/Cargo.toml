@@ -23,3 +23,5 @@ uint = "0.9.5"
 uuid = { version = "1.8.0", features = ["v4", "serde"] }
 bigdecimal = "0.4.5"
 spki = { version = "0.7.3", features = ["pem"] }
+bip39 = { version = "2.2.2", features = ["rand"] }
+bip32 = { version = "0.5.3", features = ["secp256k1"] }

@@ -6,7 +6,6 @@ use std::sync::Arc;
 use tokio::task::JoinHandle;
 use tokio::time::{self, Duration};
 use tracing::*;
-use zen_coin_lib::types::Transaction;
 
 pub async fn update_utxos(core: Arc<Core>) -> JoinHandle<()> {
     tokio::spawn(async move {
@@ -21,12 +20,12 @@ pub async fn update_utxos(core: Arc<Core>) -> JoinHandle<()> {
 }
 
 pub async fn handle_transactions(
-    rx: kanal::AsyncReceiver<Transaction>,
+    rx: kanal::AsyncReceiver<(String, u64)>,
     core: Arc<Core>,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
-        while let Ok(transaction) = rx.recv().await {
-            if let Err(e) = core.send_transaction(transaction).await {
+        while let Ok((recipient, amount)) = rx.recv().await {
+            if let Err(e) = core.send_transaction_async(&recipient, amount).await {
                 error!("Failed to send transaction: {}", e);
             }
         }
@@ -41,11 +40,11 @@ pub async fn ui_task(core: Arc<Core>, balance_content: TextContent) -> JoinHandl
         };
     })
 }
+
 pub async fn update_balance(core: Arc<Core>, balance_content: TextContent) -> JoinHandle<()> {
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(Duration::from_millis(500)).await;
-            info!("updating balance string");
             balance_content.set_content(big_mode_zen(&core));
         }
     })

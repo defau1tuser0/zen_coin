@@ -52,18 +52,10 @@ pub async fn handle_connection(mut socket: TcpStream) {
                 message.send_async(&mut socket).await.unwrap();
             }
             FetchUTXOs(key) => {
-                println!("received request to fetch UTXOs");
-                let blockchain = crate::BLOCKCHAIN.read().await;
-
-                let utxos = blockchain
-                    .utxos()
-                    .iter()
-                    .filter(|(_, (_, txout))| txout.pubkey_hash == key.hash())
-                    .map(|(_, (marked, txout))| (txout.clone(), *marked))
-                    .collect::<Vec<_>>();
-
-                let message = UTXOs(utxos);
-                message.send_async(&mut socket).await.unwrap();
+                handle_fetch_utxos(&mut socket, key.hash()).await;
+            }
+            FetchUTXOsByHash(hash) => {
+                handle_fetch_utxos(&mut socket, hash).await;
             }
 
             NewBlock(block) => {
@@ -153,68 +145,91 @@ pub async fn handle_connection(mut socket: TcpStream) {
                 println!("transaction sent to friends");
             }
             FetchTemplate(pubkey) => {
-                let blockchain = crate::BLOCKCHAIN.read().await;
-
-                let mut transactions = vec![];
-                // insert transactions from mempool
-                transactions.extend(
-                    blockchain
-                        .mempool()
-                        .iter()
-                        .take(zen_coin_lib::BLOCK_TRANSACTION_CAP)
-                        .map(|(_, tx)| tx)
-                        .cloned()
-                        .collect::<Vec<_>>(),
-                );
-                // insert coinbase tx with pubkey
-                transactions.insert(
-                    0,
-                    Transaction {
-                        inputs: vec![],
-                        outputs: vec![TransactionOutput {
-                            pubkey_hash: pubkey.hash(),
-                            unique_id: Uuid::new_v4(),
-                            value: 0,
-                        }],
-                    },
-                );
-
-                let merkle_root = MerkleRoot::calculate(&transactions);
-
-                let mut block = Block::new(
-                    BlockHeader {
-                        timestamp: Utc::now(),
-                        prev_block_hash: blockchain
-                            .blocks()
-                            .last()
-                            .map(|last_block| last_block.hash())
-                            .unwrap_or(Hash::zero()),
-                        nonce: 0,
-                        target: blockchain.target(),
-                        merkle_root,
-                    },
-                    transactions,
-                );
-
-                let miner_fees = match block.calculate_miner_fees(blockchain.utxos()) {
-                    Ok(fees) => fees,
-                    Err(e) => {
-                        eprintln!("FEE CALC FAILED: {e}");
-                        return;
-                    }
-                };
-
-                let reward = blockchain.calculate_block_reward();
-
-                // update coinbase tx with reward
-                block.transactions[0].outputs[0].value = reward + miner_fees;
-
-                // recalculate merkle root
-                block.header.merkle_root = MerkleRoot::calculate(&block.transactions);
-
-                let message = Template(block);
-                message.send_async(&mut socket).await.unwrap();
+                handle_fetch_template(&mut socket, pubkey.hash()).await;
+            }
+            FetchTemplateByHash(hash) => {
+                handle_fetch_template(&mut socket, hash).await;
             }
         }
     }
+}
+
+async fn handle_fetch_utxos(socket: &mut TcpStream, hash: Hash) {
+    println!("received request to fetch UTXOs for address: {}", hash);
+    let blockchain = crate::BLOCKCHAIN.read().await;
+
+    let utxos = blockchain
+        .utxos()
+        .iter()
+        .filter(|(_, (_, txout))| txout.pubkey_hash == hash)
+        .map(|(_, (marked, txout))| (txout.clone(), *marked))
+        .collect::<Vec<_>>();
+
+    let message = Message::UTXOs(utxos);
+    message.send_async(socket).await.unwrap();
+}
+
+async fn handle_fetch_template(socket: &mut TcpStream, hash: Hash) {
+    println!("received request to fetch block template for address: {}", hash);
+    let blockchain = crate::BLOCKCHAIN.read().await;
+
+    let mut transactions = vec![];
+    // insert transactions from mempool
+    transactions.extend(
+        blockchain
+            .mempool()
+            .iter()
+            .take(zen_coin_lib::BLOCK_TRANSACTION_CAP)
+            .map(|(_, tx)| tx)
+            .cloned()
+            .collect::<Vec<_>>(),
+    );
+    // insert coinbase tx with hash directly
+    transactions.insert(
+        0,
+        Transaction {
+            inputs: vec![],
+            outputs: vec![TransactionOutput {
+                pubkey_hash: hash,
+                unique_id: Uuid::new_v4(),
+                value: 0,
+            }],
+        },
+    );
+
+    let merkle_root = MerkleRoot::calculate(&transactions);
+
+    let mut block = Block::new(
+        BlockHeader {
+            timestamp: Utc::now(),
+            prev_block_hash: blockchain
+                .blocks()
+                .last()
+                .map(|last_block| last_block.hash())
+                .unwrap_or(Hash::zero()),
+            nonce: 0,
+            target: blockchain.target(),
+            merkle_root,
+        },
+        transactions,
+    );
+
+    let miner_fees = match block.calculate_miner_fees(blockchain.utxos()) {
+        Ok(fees) => fees,
+        Err(e) => {
+            eprintln!("FEE CALC FAILED: {e}");
+            return;
+        }
+    };
+
+    let reward = blockchain.calculate_block_reward();
+
+    // update coinbase tx with reward
+    block.transactions[0].outputs[0].value = reward + miner_fees;
+
+    // recalculate merkle root
+    block.header.merkle_root = MerkleRoot::calculate(&block.transactions);
+
+    let message = Message::Template(block);
+    message.send_async(socket).await.unwrap();
 }

@@ -9,10 +9,9 @@ use tokio::net::TcpStream;
 use tokio::signal;
 use tokio::sync::Mutex;
 use tokio::time::{Duration, interval};
-use zen_coin_lib::crypto::PublicKey;
+use zen_coin_lib::sha256::Hash;
 use zen_coin_lib::network::Message;
 use zen_coin_lib::types::Block;
-use zen_coin_lib::util::Saveable;
 
 #[derive(Parser)]
 #[command(author, version, about, long_about = None)]
@@ -20,11 +19,11 @@ struct Cli {
     #[arg(short, long)]
     address: String,
     #[arg(short, long)]
-    public_key_file: String,
+    reward_address: String,
 }
 
 struct Miner {
-    public_key: PublicKey,
+    reward_hash: Hash,
     stream: Mutex<TcpStream>,
     current_template: Arc<std::sync::Mutex<Option<Block>>>,
     mining: Arc<AtomicBool>,
@@ -34,11 +33,11 @@ struct Miner {
 }
 
 impl Miner {
-    async fn new(address: String, public_key: PublicKey) -> Result<Self> {
+    async fn new(address: String, reward_hash: Hash) -> Result<Self> {
         let stream = TcpStream::connect(&address).await?;
         let (mined_block_sender, mined_block_receiver) = flume::unbounded();
         Ok(Self {
-            public_key,
+            reward_hash,
             stream: Mutex::new(stream),
             current_template: Arc::new(std::sync::Mutex::new(None)),
             mining: Arc::new(AtomicBool::new(false)),
@@ -114,8 +113,8 @@ impl Miner {
     }
 
     async fn fetch_template(&self) -> Result<()> {
-        println!("Fetching new template");
-        let message = Message::FetchTemplate(self.public_key.clone());
+        println!("Fetching new template for address: {}", self.reward_hash);
+        let message = Message::FetchTemplateByHash(self.reward_hash.clone());
 
         let mut stream_lock = self.stream.lock().await;
         message.send_async(&mut *stream_lock).await?;
@@ -181,9 +180,9 @@ impl Miner {
 async fn main() -> Result<()> {
     let cli = Cli::parse();
 
-    let public_key = PublicKey::load_from_file(&cli.public_key_file)
-        .map_err(|e| anyhow!("Error reading public key: {}", e))?;
+    let reward_hash = Hash::from_hex(&cli.reward_address)
+        .map_err(|e| anyhow!("Invalid reward address: {}", e))?;
 
-    let miner = Miner::new(cli.address, public_key).await?;
+    let miner = Miner::new(cli.address, reward_hash).await?;
     miner.run().await
 }

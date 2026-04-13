@@ -40,7 +40,8 @@ async fn main() -> Result<()> {
 
     if let Some(node) = cli.node {
         info!("Overriding default node with: {}", node);
-        core.config.default_node = node;
+        let mut config = core.config.lock().await;
+        config.default_node = node;
     }
 
     let (tx_sender, tx_receiver) = kanal::bounded(10);

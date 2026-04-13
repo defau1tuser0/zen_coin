@@ -10,263 +10,198 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use zen_coin_lib::crypto::{PrivateKey, PublicKey};
+use zen_coin_lib::crypto::{mnemonic_to_seed, PrivateKey, PublicKey};
 use zen_coin_lib::network::Message;
-use zen_coin_lib::types::{Transaction, TransactionOutput};
-use zen_coin_lib::util::Saveable;
+use zen_coin_lib::types::{Transaction, TransactionInput, TransactionOutput};
 
-/// Represent a key pair with paths to public and private keys.
-#[derive(Serialize, Deserialize, Clone)]
-pub struct Key {
-    pub public: PathBuf,
-    pub private: PathBuf,
-}
-
-/// Represent a loaded key pair with actual public and private keys.
-#[derive(Clone)]
-struct LoadedKey {
-    public: PublicKey,
-    private: PrivateKey,
-}
-
-/// Represent a recipient with a name and their address.
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Recipient {
     pub name: String,
     pub address: String,
 }
 
-/// Represent a loaded recipient with their actual public key hash.
-#[derive(Clone)]
-pub struct LoadedRecipient {
-    pub hash: zen_coin_lib::sha256::Hash,
-}
-
 impl Recipient {
-    /// Load the recipient's public key hash from their address.
-    pub fn load(&self) -> Result<LoadedRecipient> {
+    pub fn load(&self) -> Result<zen_coin_lib::sha256::Hash> {
         let hash = zen_coin_lib::sha256::Hash::from_hex(&self.address)
             .map_err(|e| anyhow::anyhow!("Invalid address for recipient {}: {}", self.name, e))?;
-        Ok(LoadedRecipient { hash })
+        Ok(hash)
     }
 }
 
-/// Define the type of fee calculation.
 #[derive(Serialize, Deserialize, Clone)]
 pub enum FeeType {
     Fixed,
     Percent,
 }
 
-/// Configure the fee calculation.
 #[derive(Serialize, Deserialize, Clone)]
 pub struct FeeConfig {
     pub fee_type: FeeType,
     pub value: f64,
 }
 
-/// Store the configuration for the Core.
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Config {
-    pub my_keys: Vec<Key>,
+    pub mnemonic: Option<String>,
+    #[serde(default)]
+    pub receive_index: u32,
+    #[serde(default)]
+    pub change_index: u32,
     pub contacts: Vec<Recipient>,
     pub default_node: String,
     pub fee_config: FeeConfig,
 }
 
-/// Store and manage Unspent Transaction Outputs (UTXOs).
-#[derive(Clone)]
 struct UtxoStore {
-    my_keys: Vec<LoadedKey>,
-    utxos: Arc<SkipMap<PublicKey, Vec<(bool, TransactionOutput)>>>,
+    utxos: Arc<SkipMap<String, Vec<TransactionOutput>>>,
 }
 
-impl UtxoStore {
-    /// Create a new UtxoStore.
-    fn new() -> Self {
-        UtxoStore {
-            my_keys: Vec::new(),
-            utxos: Arc::new(SkipMap::new()),
-        }
-    }
-
-    /// Add a new key to the UtxoStore.
-    fn add_key(&mut self, key: LoadedKey) {
-        debug!("Adding key to UtxoStore: {:?}", key.public);
-        self.my_keys.push(key);
-    }
-}
-
-/// Represent the core functionality of the wallet.
 pub struct Core {
-    pub config: Config,
+    pub config_path: PathBuf,
+    pub config: Arc<Mutex<Config>>,
+    pub runtime: tokio::runtime::Handle,
+    pub address: Arc<Mutex<String>>,
     utxos: UtxoStore,
-    pub tx_sender: Sender<Transaction>,
-    pub stream: Mutex<TcpStream>,
+    pub tx_sender: Sender<(String, u64)>,
+    pub stream: Mutex<Option<TcpStream>>,
 }
 
 impl Core {
-    /// Create a new Core instance.
-    fn new(config: Config, utxos: UtxoStore, stream: TcpStream) -> Self {
-        let (tx_sender, _) = kanal::bounded(10);
-        Core {
-            config,
-            utxos,
-            tx_sender,
-            stream: Mutex::new(stream),
-        }
-    }
-
-    /// Load the Core from a configuration file.
     pub async fn load(config_path: PathBuf) -> Result<Self> {
         info!("Loading core from config: {:?}", config_path);
-        let config: Config = toml::from_str(&fs::read_to_string(&config_path)?)?;
-        let mut utxos = UtxoStore::new();
-
-        let stream = TcpStream::connect(&config.default_node).await?;
-
-        // Load keys from config
-        for key in &config.my_keys {
-            debug!("Loading key pair: {:?}", key.public);
-            let public = PublicKey::load_from_file(&key.public)?;
-            let private = PrivateKey::load_from_file(&key.private)?;
-            utxos.add_key(LoadedKey { public, private });
-        }
-
-        Ok(Core::new(config, utxos, stream))
-    }
-
-    /// Fetch UTXOs from the node for all loaded keys.
-    pub async fn fetch_utxos(&self) -> Result<()> {
-        debug!("Fetching UTXOs from node: {}", self.config.default_node);
-
-        for key in &self.utxos.my_keys {
-            let message = Message::FetchUTXOs(key.public.clone());
-            message.send_async(&mut *self.stream.lock().await).await?;
-
-            if let Message::UTXOs(utxos) =
-                Message::receive_async(&mut *self.stream.lock().await).await?
-            {
-                debug!("Received {} UTXOs for key: {:?}", utxos.len(), key.public);
-                // Replace the entire UTXO set for this key
-                self.utxos.utxos.insert(
-                    key.public.clone(),
-                    utxos
-                        .into_iter()
-                        .map(|(output, marked)| (marked, output))
-                        .collect(),
-                );
-            } else {
-                error!("Unexpected response from node");
-                return Err(anyhow::anyhow!("Unexpected response from node"));
-            }
-        }
-
-        info!("UTXOs fetched successfully");
-        Ok(())
-    }
-
-    /// Send a transaction to the node.
-    pub async fn send_transaction(&self, transaction: Transaction) -> Result<()> {
-        debug!("Sending transaction to node: {}", self.config.default_node);
-        let message = Message::SubmitTransaction(transaction);
-        message.send_async(&mut *self.stream.lock().await).await?;
-        info!("Transaction sent successfully");
-        Ok(())
-    }
-
-    /// Prepare and send a transaction asynchronously.
-    pub fn send_transaction_async(&self, recipient: &str, amount: u64) -> Result<()> {
-        info!("Preparing to send {} satoshis to {}", amount, recipient);
         
-        // Try to parse as direct address first, then fallback to contact name
+        let config: Config = if config_path.exists() {
+            let s = fs::read_to_string(&config_path)?;
+            toml::from_str(&s)?
+        } else {
+            Config {
+                mnemonic: None,
+                receive_index: 0,
+                change_index: 0,
+                contacts: vec![],
+                default_node: "127.0.0.1:9000".to_string(),
+                fee_config: FeeConfig { fee_type: FeeType::Fixed, value: 0.0 },
+            }
+        };
+
+        let utxos = UtxoStore { utxos: Arc::new(SkipMap::new()) };
+        let (tx_sender, _) = kanal::bounded(10);
+
+        let core = Core {
+            config_path,
+            config: Arc::new(Mutex::new(config)),
+            runtime: tokio::runtime::Handle::current(),
+            address: Arc::new(Mutex::new("Unknown".to_string())),
+            utxos,
+            tx_sender,
+            stream: Mutex::new(None),
+        };
+
+        core.update_address_cache().await?;
+        Ok(core)
+    }
+
+    pub async fn update_address_cache(&self) -> Result<()> {
+        let config = self.config.lock().await;
+        if let Some(mnemonic) = &config.mnemonic {
+            let seed = mnemonic_to_seed(mnemonic, "")?;
+            let path = format!("m/44'/42'/0'/0/{}", config.receive_index);
+            let priv_key = PrivateKey::derive_from_seed(&seed, &path)?;
+            let mut addr = self.address.lock().await;
+            *addr = priv_key.public_key().to_address();
+        }
+        Ok(())
+    }
+
+    pub async fn save(&self) -> Result<()> {
+        let config = self.config.lock().await;
+        let toml = toml::to_string_pretty(&*config)?;
+        fs::write(&self.config_path, toml)?;
+        Ok(())
+    }
+
+    pub async fn fetch_utxos(&self) -> Result<()> {
+        let (pubkey_hash, address, node_addr) = {
+            let config = self.config.lock().await;
+            let mnemonic = config.mnemonic.as_ref().ok_or_else(|| anyhow::anyhow!("No mnemonic"))?;
+            let seed = mnemonic_to_seed(mnemonic, "")?;
+            let path = format!("m/44'/42'/0'/0/{}", config.receive_index);
+            let priv_key = PrivateKey::derive_from_seed(&seed, &path)?;
+            let pubkey = priv_key.public_key();
+            (pubkey.hash(), pubkey.to_address(), config.default_node.clone())
+        };
+
+        let mut stream = TcpStream::connect(&node_addr).await?;
+        let message = Message::FetchUTXOsByHash(pubkey_hash);
+        message.send_async(&mut stream).await?;
+
+        if let Message::UTXOs(utxos) = Message::receive_async(&mut stream).await? {
+            let filtered: Vec<_> = utxos.into_iter()
+                .filter(|(o, _)| o.pubkey_hash == pubkey_hash)
+                .map(|(o, _)| o)
+                .collect();
+            self.utxos.utxos.insert(address, filtered);
+        }
+        Ok(())
+    }
+
+    pub async fn send_transaction_async(&self, recipient: &str, amount: u64) -> Result<()> {
         let recipient_hash = if let Ok(hash) = zen_coin_lib::sha256::Hash::from_hex(recipient) {
             hash
         } else {
-            self.config
-                .contacts
-                .iter()
+            let config = self.config.lock().await;
+            config.contacts.iter()
                 .find(|r| r.name == recipient)
-                .ok_or_else(|| anyhow::anyhow!("Recipient name not found or invalid address format"))?
+                .ok_or_else(|| anyhow::anyhow!("Recipient not found"))?
                 .load()?
-                .hash
         };
 
-        let transaction = self.create_transaction(&recipient_hash, amount)?;
-
-        debug!("Sending transaction asynchronously");
-        self.tx_sender.send(transaction)?;
+        let transaction = self.create_transaction(&recipient_hash, amount).await?;
+        
+        let node_addr = self.config.lock().await.default_node.clone();
+        let mut stream = TcpStream::connect(&node_addr).await?;
+        let message = Message::SubmitTransaction(transaction);
+        message.send_async(&mut stream).await?;
+        
         Ok(())
     }
 
-    /// Get the current balance of all UTXOs.
     pub fn get_balance(&self) -> u64 {
-        let balance = self
-            .utxos
-            .utxos
-            .iter()
-            .map(|entry| entry.value().iter().map(|utxo| utxo.1.value).sum::<u64>())
-            .sum();
-        debug!("Current balance: {} satoshis", balance);
-        balance
+        self.utxos.utxos.iter().map(|e| e.value().iter().map(|u| u.value).sum::<u64>()).sum()
     }
 
-    /// Create a new transaction.
-    pub fn create_transaction(&self, recipient_hash: &zen_coin_lib::sha256::Hash, amount: u64) -> Result<Transaction> {
-        debug!(
-            "Creating transaction for {} satoshis to address {}",
-            amount, recipient_hash
-        );
-        let fee = self.calculate_fee(amount);
-        let total_amount = amount + fee;
+    pub async fn create_transaction(&self, recipient_hash: &zen_coin_lib::sha256::Hash, amount: u64) -> Result<Transaction> {
+        let mut config = self.config.lock().await;
+        let mnemonic = config.mnemonic.as_ref().ok_or_else(|| anyhow::anyhow!("No mnemonic"))?;
+        
+        let fee = match config.fee_config.fee_type {
+            FeeType::Fixed => config.fee_config.value as u64,
+            FeeType::Percent => (amount as f64 * config.fee_config.value / 100.0) as u64,
+        };
+        let total_needed = amount + fee;
+
+        let seed = mnemonic_to_seed(mnemonic, "")?;
+        let receive_path = format!("m/44'/42'/0'/0/{}", config.receive_index);
+        let receive_key = PrivateKey::derive_from_seed(&seed, &receive_path)?;
+        let receive_pub = receive_key.public_key();
 
         let mut inputs = Vec::new();
         let mut input_sum = 0;
 
         for entry in self.utxos.utxos.iter() {
-            let pubkey = entry.key();
-            let utxos = entry.value();
-
-            for (marked, utxo) in utxos.iter() {
-                if *marked {
-                    continue;
-                } // Skip marked UTXOs
-                if input_sum >= total_amount {
-                    break;
-                }
-                inputs.push(zen_coin_lib::types::TransactionInput {
+            for utxo in entry.value() {
+                if input_sum >= total_needed { break; }
+                inputs.push(TransactionInput {
                     prev_transaction_output_hash: utxo.hash(),
-                    public_key: self
-                        .utxos
-                        .my_keys
-                        .iter()
-                        .find(|k| k.public == *pubkey)
-                        .unwrap()
-                        .public
-                        .clone(),
-                    signature: zen_coin_lib::crypto::Signature::sign_output(
-                        &utxo.hash(),
-                        &self
-                            .utxos
-                            .my_keys
-                            .iter()
-                            .find(|k| k.public == *pubkey)
-                            .unwrap()
-                            .private,
-                    ),
+                    public_key: receive_pub.clone(),
+                    signature: zen_coin_lib::crypto::Signature::sign_output(&utxo.hash(), &receive_key),
                 });
                 input_sum += utxo.value;
             }
-            if input_sum >= total_amount {
-                break;
-            }
+            if input_sum >= total_needed { break; }
         }
 
-        if input_sum < total_amount {
-            error!(
-                "Insufficient funds: have {} satoshis, need {} satoshis",
-                input_sum, total_amount
-            );
+        if input_sum < total_needed {
             return Err(anyhow::anyhow!("Insufficient funds"));
         }
 
@@ -276,25 +211,17 @@ impl Core {
             pubkey_hash: recipient_hash.clone(),
         }];
 
-        if input_sum > total_amount {
+        if input_sum > total_needed {
+            let change_path = format!("m/44'/42'/0'/1/{}", config.change_index);
+            let change_key = PrivateKey::derive_from_seed(&seed, &change_path)?;
             outputs.push(TransactionOutput {
-                value: input_sum - total_amount,
+                value: input_sum - total_needed,
                 unique_id: uuid::Uuid::new_v4(),
-                pubkey_hash: self.utxos.my_keys[0].public.hash(),
+                pubkey_hash: change_key.public_key().hash(),
             });
+            config.change_index += 1;
         }
 
-        info!("Transaction created successfully");
         Ok(Transaction::new(inputs, outputs))
-    }
-
-    /// Calculate the fee for a transaction.
-    fn calculate_fee(&self, amount: u64) -> u64 {
-        let fee = match self.config.fee_config.fee_type {
-            FeeType::Fixed => self.config.fee_config.value as u64,
-            FeeType::Percent => (amount as f64 * self.config.fee_config.value / 100.0) as u64,
-        };
-        debug!("Calculated fee: {} satoshis", fee);
-        fee
     }
 }
