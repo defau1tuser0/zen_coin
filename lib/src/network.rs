@@ -13,8 +13,14 @@ pub enum Message {
     /// Fetch all UTXOs belonging to a public key hash (address)
     FetchUTXOsByHash(Hash),
 
-    /// UTXOs belonging to a address. Bool determines if marked
+    /// Fetch multiple addresses in one request
+    FetchUTXOsBatch(Vec<Hash>),
+
+    /// UTXOs belonging to an address. Bool determines if marked
     UTXOs(Vec<(TransactionOutput, bool)>),
+
+    /// Response to FetchUTXOsBatch: Map of address hash to its UTXOs
+    UTXOsBatch(Vec<(Hash, Vec<(TransactionOutput, bool)>)>),
 
     /// Send a transaction to the network
     SubmitTransaction(Transaction),

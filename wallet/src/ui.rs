@@ -30,7 +30,7 @@ pub fn run_ui(core: Arc<Core>, balance_content: TextContent) -> Result<()> {
     
     // Check if mnemonic exists
     let has_mnemonic = {
-        let config = core.runtime.block_on(core.config.lock());
+        let config = core.wallet.config.blocking_read();
         config.mnemonic.is_some()
     };
 
@@ -123,11 +123,10 @@ fn finish_onboarding(siv: &mut Cursive, core: Arc<Core>, mnemonic: String, balan
 
     core.runtime.spawn(async move {
         {
-            let mut config = core_clone.config.lock().await;
+            let mut config = core_clone.wallet.config.write().await;
             config.mnemonic = Some(mnemonic);
         }
         let _ = core_clone.save().await;
-        let _ = core_clone.update_address_cache().await;
 
         let _ = sink.send(Box::new(move |s| {
             s.pop_layer();
@@ -157,7 +156,7 @@ fn setup_menubar(siv: &mut Cursive, core: Arc<Core>) {
 }
 
 fn show_backup_dialog(s: &mut Cursive, core: Arc<Core>) {
-    let config = tokio::runtime::Handle::current().block_on(core.config.lock());
+    let config = core.wallet.config.blocking_read();
     let m = config.mnemonic.clone().unwrap_or_else(|| "No mnemonic found".to_string());
     s.add_layer(
         Dialog::around(
@@ -175,7 +174,7 @@ fn setup_layout(siv: &mut Cursive, core: Arc<Core>, balance_content: TextContent
     let instruction = TextView::new("Press Escape to select the top menu");
     let balance_panel = Panel::new(TextView::new_with_content(balance_content)).title("Balance");
     
-    let address = core.runtime.block_on(core.address.lock()).clone();
+    let address = core.get_address_blocking();
     let address_view = TextView::new(address).with_name("wallet_address");
     let address_panel = Panel::new(address_view).title("Your Address (m/44'/42'/0'/0/i)");
 
@@ -192,7 +191,7 @@ fn setup_layout(siv: &mut Cursive, core: Arc<Core>, balance_content: TextContent
 fn create_info_layout(core: &Arc<Core>) -> LinearLayout {
     let mut info_layout = LinearLayout::horizontal();
     
-    let config = tokio::runtime::Handle::current().block_on(core.config.lock());
+    let config = core.wallet.config.blocking_read();
     
     // Left panel: Wallet Status
     let info_content = format!(
@@ -257,10 +256,10 @@ fn create_unit_layout(unit: Arc<Mutex<Unit>>) -> LinearLayout {
 
 fn send_transaction(siv: &mut Cursive, core: Arc<Core>, unit: Unit) {
     let r_rc = siv.call_on_name("recipient", |view: &mut EditView| view.get_content()).unwrap();
-    let recipient = r_rc.to_string(); // Convert Rc<String> to String for thread-safe move
+    let recipient = r_rc.to_string(); 
     
     let a_rc = siv.call_on_name("amount", |view: &mut EditView| view.get_content()).unwrap();
-    let amount_str = a_rc.to_string(); // Convert Rc<String> to String for thread-safe move
+    let amount_str = a_rc.to_string(); 
     
     let amount: f64 = amount_str.parse().unwrap_or(0.0);
     let amount_z = convert_amount(amount, unit, Unit::Z) as u64;

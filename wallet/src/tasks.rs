@@ -1,6 +1,6 @@
 use crate::core::Core;
 use crate::ui::run_ui;
-use crate::util::big_mode_zen;
+use crate::util::big_mode_zen_async;
 use cursive::views::TextContent;
 use std::sync::Arc;
 use tokio::task::JoinHandle;
@@ -45,7 +45,7 @@ pub async fn update_balance(core: Arc<Core>, balance_content: TextContent) -> Jo
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(Duration::from_millis(500)).await;
-            balance_content.set_content(big_mode_zen(&core));
+            balance_content.set_content(big_mode_zen_async(&core).await);
         }
     })
 }

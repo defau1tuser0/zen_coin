@@ -31,7 +31,7 @@ impl Hash {
     }
 
     pub fn from_hex(hex_str: &str) -> core::result::Result<Self, String> {
-        let bytes = hex::decode(hex_str).map_err(|e| e.to_string())?;
+        let bytes = hex::decode(hex_str.trim()).map_err(|e| e.to_string())?;
         if bytes.len() != 32 {
             return Err("Invalid hash length".to_string());
         }
@@ -49,14 +49,17 @@ impl Hash {
     }
 
     pub fn as_bytes(&self) -> [u8; 32] {
-        let mut bytes: Vec<u8> = vec![0; 32];
-        self.0.to_little_endian(&mut bytes);
-        bytes.as_slice().try_into().unwrap()
+        let mut buf = [0u8; 32];
+        self.0.to_big_endian(&mut buf);
+        buf
     }
 }
 
 impl fmt::Display for Hash {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "{:x}", self.0)
+        // Use 64 characters with zero padding to ensure consistent hex representation
+        let mut buf = [0u8; 32];
+        self.0.to_big_endian(&mut buf);
+        write!(f, "{}", hex::encode(buf))
     }
 }

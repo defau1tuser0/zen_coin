@@ -36,20 +36,27 @@ impl Block {
         // coinbase tx is the first transaction in the block
         let coinbase_transaction = &self.transactions[0];
         if coinbase_transaction.inputs.len() != 0 {
+            println!("Coinbase error: inputs.len() is {}, expected 0", coinbase_transaction.inputs.len());
             return Err(ZenError::InvalidTransaction);
         }
         if coinbase_transaction.outputs.len() == 0 {
+            println!("Coinbase error: outputs.len() is 0, expected > 0");
             return Err(ZenError::InvalidTransaction);
         }
         let miner_fees = self.calculate_miner_fees(utxos)?;
-        let block_reward = crate::INITIAL_REWARD * 10u64.pow(8)
-            / 2u64.pow((predicted_block_height / crate::HALVING_INTERVAL) as u32);
+        let halvings = predicted_block_height / crate::HALVING_INTERVAL;
+        let block_reward = if halvings >= 64 {
+            0
+        } else {
+            (crate::INITIAL_REWARD * 10u64.pow(8)) >> halvings
+        };
         let total_coinbase_outputs: u64 = coinbase_transaction
             .outputs
             .iter()
             .map(|output| output.value)
             .sum();
         if total_coinbase_outputs != block_reward + miner_fees {
+            println!("Coinbase error: total_outputs ({}) != reward ({}) + fees ({})", total_coinbase_outputs, block_reward, miner_fees);
             return Err(ZenError::InvalidTransaction);
         }
         Ok(())
@@ -63,12 +70,13 @@ impl Block {
         let mut inputs: HashMap<Hash, TransactionOutput> = HashMap::new();
         // reject completely empty blocks
         if self.transactions.is_empty() {
+            println!("Block error: transactions list is empty");
             return Err(ZenError::InvalidTransaction);
         }
         // verify coinbase transaction
         self.verify_coinbase_transaction(predicted_block_height, utxos)?;
         // Delete the ampersand before &self.transactions
-        for transaction in self.transactions.iter().skip(1) {
+        for (i, transaction) in self.transactions.iter().enumerate().skip(1) {
             let mut input_value = 0;
             let mut output_value = 0;
             for input in &transaction.inputs {
@@ -76,20 +84,27 @@ impl Block {
                     .get(&input.prev_transaction_output_hash)
                     .map(|(_, output)| output);
                 if prev_output.is_none() {
+                    println!("Tx {} error: input {} not found in UTXO set", i, input.prev_transaction_output_hash);
                     return Err(ZenError::InvalidTransaction);
                 }
                 let prev_output = prev_output.unwrap();
                 // prevent same-block double-spending
                 if inputs.contains_key(&input.prev_transaction_output_hash) {
+                    println!("Tx {} error: double-spend detected for input {}", i, input.prev_transaction_output_hash);
                     return Err(ZenError::InvalidTransaction);
                 }
                 if input.public_key.hash() != prev_output.pubkey_hash {
+                    println!("Tx {} error: pubkey hash mismatch for input {}", i, input.prev_transaction_output_hash);
+                    println!("  Input Pubkey (compressed): {}", input.public_key.to_compressed_hex());
+                    println!("  Computed Hash: {}", input.public_key.hash());
+                    println!("  Expected Hash (UTXO): {}", prev_output.pubkey_hash);
                     return Err(ZenError::InvalidTransaction);
                 }
                 if !input
                     .signature
                     .verify(&input.prev_transaction_output_hash, &input.public_key)
                 {
+                    println!("Tx {} error: signature verification failed for input {}", i, input.prev_transaction_output_hash);
                     return Err(ZenError::InvalidSignature);
                 }
                 input_value += prev_output.value;
@@ -101,6 +116,7 @@ impl Block {
             // It is fine for output value to be less than input value
             // as the difference is the fee for the miner
             if input_value < output_value {
+                println!("Tx {} error: input_value ({}) < output_value ({})", i, input_value, output_value);
                 return Err(ZenError::InvalidTransaction);
             }
         }

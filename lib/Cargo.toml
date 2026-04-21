@@ -25,3 +25,7 @@ bigdecimal = "0.4.5"
 spki = { version = "0.7.3", features = ["pem"] }
 bip39 = { version = "2.2.2", features = ["rand"] }
 bip32 = { version = "0.5.3", features = ["secp256k1"] }
+directories = "5.0.1"
+toml = "0.8.14"
+anyhow = "1.0.86"
+tracing = "0.1.40"

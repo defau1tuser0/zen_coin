@@ -14,6 +14,12 @@ pub async fn handle_connection(mut socket: TcpStream) {
         let message = match Message::receive_async(&mut socket).await {
             Ok(message) => message,
             Err(e) => {
+                // If it's just a disconnection, we don't need to print an error
+                if let ciborium::de::Error::Io(io_err) = &e {
+                    if io_err.kind() == std::io::ErrorKind::UnexpectedEof {
+                        return;
+                    }
+                }
                 println!("invalid message from peer: {e}, closing that connection");
                 return;
             }
@@ -21,7 +27,7 @@ pub async fn handle_connection(mut socket: TcpStream) {
 
         use zen_coin_lib::network::Message::*;
         match message {
-            UTXOs(_) | Template(_) | Difference(_) | TemplateValidity(_) | NodeList(_) => {
+            UTXOs(_) | UTXOsBatch(_) | Template(_) | Difference(_) | TemplateValidity(_) | NodeList(_) => {
                 println!(
                     "I am neither a miner nor a \
                           wallet! Goodbye"
@@ -57,6 +63,9 @@ pub async fn handle_connection(mut socket: TcpStream) {
             FetchUTXOsByHash(hash) => {
                 handle_fetch_utxos(&mut socket, hash).await;
             }
+            FetchUTXOsBatch(hashes) => {
+                handle_fetch_utxos_batch(&mut socket, hashes).await;
+            }
 
             NewBlock(block) => {
                 let mut blockchain = crate::BLOCKCHAIN.write().await;
@@ -90,14 +99,12 @@ pub async fn handle_connection(mut socket: TcpStream) {
                 message.send_async(&mut socket).await.unwrap();
             }
             SubmitTemplate(block) => {
-                println!("received allegedly mined template");
+                println!("received allegedly mined template: {}", block.hash());
                 let mut blockchain = crate::BLOCKCHAIN.write().await;
                 if let Err(e) = blockchain.add_block(block.clone()) {
-                    println!("block rejected: {e}, closing connection");
+                    println!("block rejected: {}, closing connection", e);
                     return;
                 }
-
-                blockchain.rebuild_utxos();
 
                 println!("block looks good, broadcasting");
 
@@ -166,6 +173,25 @@ async fn handle_fetch_utxos(socket: &mut TcpStream, hash: Hash) {
         .collect::<Vec<_>>();
 
     let message = Message::UTXOs(utxos);
+    message.send_async(socket).await.unwrap();
+}
+
+async fn handle_fetch_utxos_batch(socket: &mut TcpStream, hashes: Vec<Hash>) {
+    println!("received request to fetch UTXOs for {} addresses", hashes.len());
+    let blockchain = crate::BLOCKCHAIN.read().await;
+
+    let mut batch_results = Vec::new();
+    for hash in hashes {
+        let utxos = blockchain
+            .utxos()
+            .iter()
+            .filter(|(_, (_, txout))| txout.pubkey_hash == hash)
+            .map(|(_, (marked, txout))| (txout.clone(), *marked))
+            .collect::<Vec<_>>();
+        batch_results.push((hash, utxos));
+    }
+
+    let message = Message::UTXOsBatch(batch_results);
     message.send_async(socket).await.unwrap();
 }
 

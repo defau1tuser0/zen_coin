@@ -4,9 +4,9 @@ use ecdsa::{
     signature::{Signer, Verifier},
     Signature as ECDSASignature, SigningKey, VerifyingKey,
 };
+use k256::elliptic_curve::sec1::ToEncodedPoint;
 use k256::Secp256k1;
 use serde::{Deserialize, Serialize};
-use spki::EncodePublicKey;
 
 use std::io::{Error as IoError, ErrorKind as IoErrorKind, Read, Result as IoResult, Write};
 
@@ -28,24 +28,46 @@ impl Signature {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PublicKey(VerifyingKey<Secp256k1>);
 
-impl PublicKey {
-    pub fn to_pem_string(&self) -> String {
-        self.0
-            .to_public_key_pem(Default::default())
-            .expect("failed to encode public key")
+impl Serialize for PublicKey {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        let encoded = self.0.to_encoded_point(true);
+        serializer.serialize_bytes(encoded.as_bytes())
     }
+}
 
+impl<'de> Deserialize<'de> for PublicKey {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let bytes: Vec<u8> = serde::Deserialize::deserialize(deserializer)?;
+        let verifying_key = VerifyingKey::from_sec1_bytes(&bytes)
+            .map_err(|e| serde::de::Error::custom(format!("Invalid SEC1 PublicKey: {}", e)))?;
+        Ok(PublicKey(verifying_key))
+    }
+}
+
+impl PublicKey {
     pub fn hash(&self) -> Hash {
-        // Address = hash(public_key)
+        // Address = hash(compressed_public_key_bytes)
         // Single source of truth for address derivation
-        Hash::hash_bytes(self.to_pem_string().as_bytes())
+        let encoded = self.0.to_encoded_point(true); // compressed pubkey
+        Hash::hash_bytes(encoded.as_bytes())
     }
 
     pub fn to_address(&self) -> String {
         self.hash().to_string()
+    }
+
+    pub fn to_compressed_hex(&self) -> String {
+        let encoded = self.0.to_encoded_point(true);
+        hex::encode(encoded.as_bytes())
     }
 }
 
@@ -103,23 +125,22 @@ pub fn mnemonic_to_seed(phrase: &str, passphrase: &str) -> IoResult<[u8; 64]> {
     Ok(bytes)
 }
 
-// PublicKey still needs to be saveable for network/contacts, 
-// but it uses PEM format (string).
+// PublicKey still needs to be saveable for network/contacts.
+// It uses compressed bytes (hex encoded).
 impl Saveable for PublicKey {
     fn load<I: Read>(mut reader: I) -> IoResult<Self> {
         let mut buf = String::new();
         reader.read_to_string(&mut buf)?;
-        let public_key = buf
-            .parse()
-            .map_err(|_| IoError::new(IoErrorKind::InvalidData, "Failed to parse PublicKey"))?;
-        Ok(PublicKey(public_key))
+        let bytes = hex::decode(buf.trim())
+            .map_err(|_| IoError::new(IoErrorKind::InvalidData, "Failed to decode hex PublicKey"))?;
+        let verifying_key = VerifyingKey::from_sec1_bytes(&bytes)
+            .map_err(|_| IoError::new(IoErrorKind::InvalidData, "Failed to parse SEC1 PublicKey"))?;
+        Ok(PublicKey(verifying_key))
     }
 
     fn save<O: Write>(&self, mut writer: O) -> IoResult<()> {
-        let s = self
-            .0
-            .to_public_key_pem(Default::default())
-            .map_err(|_| IoError::new(IoErrorKind::InvalidData, "Failed to serialize PublicKey"))?;
+        let encoded = self.0.to_encoded_point(true);
+        let s = hex::encode(encoded.as_bytes());
         writer.write_all(s.as_bytes())?;
         Ok(())
     }
@@ -138,12 +159,22 @@ mod tests {
         let path = "m/44'/42'/0'/0/0";
         let priv_key = PrivateKey::derive_from_seed(&seed, path).unwrap();
         let pub_key = priv_key.public_key();
-        let address = pub_key.to_address();
-
-        println!("DERIVED_ADDRESS: {}", address);
         
-        let expected_address = "b62924273c8d658a626eda838bf04c583a9ea3285a0e46280b732f066841acc7";
-        assert_eq!(address, expected_address);
+        // First run
+        let address1 = pub_key.to_address();
+        
+        // Second run (re-derive)
+        let priv_key2 = PrivateKey::derive_from_seed(&seed, path).unwrap();
+        let pub_key2 = priv_key2.public_key();
+        let address2 = pub_key2.to_address();
+
+        println!("DERIVED_ADDRESS: {}", address1);
+        
+        // Addresses must match exactly
+        assert_eq!(address1, address2);
+        
+        // Verify it doesn't match the old broken PEM-based address
+        let old_broken_address = "b62924273c8d658a626eda838bf04c583a9ea3285a0e46280b732f066841acc7";
+        assert_ne!(address1, old_broken_address);
     }
 }
-

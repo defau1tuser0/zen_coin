@@ -38,3 +38,5 @@ pub mod network;
 pub mod sha256;
 pub mod types;
 pub mod util;
+pub mod wallet_config;
+pub mod wallet;

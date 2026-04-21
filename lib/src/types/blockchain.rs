@@ -31,6 +31,8 @@ impl Blockchain {
     }
 
     pub fn rebuild_utxos(&mut self) {
+        self.utxos.clear();
+        // 1. Build UTXOs from blocks
         for block in &self.blocks {
             for transaction in &block.transactions {
                 for input in &transaction.inputs {
@@ -39,6 +41,15 @@ impl Blockchain {
                 for output in transaction.outputs.iter() {
                     self.utxos.insert(output.hash(), (false, output.clone()));
                 }
+            }
+        }
+
+        // 2. Mark UTXOs that are in mempool
+        for (_, tx) in &self.mempool {
+            for input in &tx.inputs {
+                self.utxos.entry(input.prev_transaction_output_hash).and_modify(|(marked, _)| {
+                    *marked = true;
+                });
             }
         }
     }
@@ -79,11 +90,48 @@ impl Blockchain {
             // Verify all transactions in the block
             block.verify_transactions(self.block_height(), &self.utxos)?;
         }
-        // Remove transactions from mempool that are now in theblock
+
+        // 1. Update UTXOs from block
+        for transaction in &block.transactions {
+            for input in &transaction.inputs {
+                self.utxos.remove(&input.prev_transaction_output_hash);
+            }
+            for output in transaction.outputs.iter() {
+                self.utxos.insert(output.hash(), (false, output.clone()));
+            }
+        }
+
+        // 2. Remove transactions from mempool that are now in the block
         let block_transactions: HashSet<_> =
             block.transactions.iter().map(|tx| tx.hash()).collect();
         self.mempool
             .retain(|(_, tx)| !block_transactions.contains(&tx.hash()));
+
+        // 3. Remove transactions from mempool that are now invalid (double spend against the block)
+        self.mempool.retain(|(_, tx)| {
+            for input in &tx.inputs {
+                if !self.utxos.contains_key(&input.prev_transaction_output_hash) {
+                    return false;
+                }
+            }
+            true
+        });
+
+        // 4. Re-mark UTXOs from remaining mempool transactions
+        // First unmark everything to be sure (some might have been removed already, but better safe)
+        for (marked, _) in self.utxos.values_mut() {
+            *marked = false;
+        }
+        for (_, tx) in &self.mempool {
+            for input in &tx.inputs {
+                self.utxos
+                    .entry(input.prev_transaction_output_hash)
+                    .and_modify(|(marked, _)| {
+                        *marked = true;
+                    });
+            }
+        }
+
         self.blocks.push(block);
         self.try_adjust_target();
         Ok(())
@@ -184,31 +232,35 @@ impl Blockchain {
             if let Some((true, _)) = self.utxos.get(&input.prev_transaction_output_hash) {
                 // find the transaction that references the UTXO
                 // we are trying to reference
-                let referencing_transaction =
+                let referencing_transaction_idx =
                     self.mempool
                         .iter()
                         .enumerate()
-                        .find(|(_, (_, transaction))| {
-                            transaction
-                                .outputs
+                        .find(|(_, (_, mempool_tx))| {
+                            mempool_tx
+                                .inputs
                                 .iter()
-                                .any(|output| output.hash() == input.prev_transaction_output_hash)
-                        });
-                // If we have found one, unmark all of its UTXOs
-                if let Some((idx, (_, referencing_transaction))) = referencing_transaction {
-                    for input in &referencing_transaction.inputs {
+                                .any(|mempool_input| mempool_input.prev_transaction_output_hash == input.prev_transaction_output_hash)
+                        })
+                        .map(|(idx, _)| idx);
+
+                // If we have found one, unmark all of its UTXOs and remove it
+                if let Some(idx) = referencing_transaction_idx {
+                    let (_, old_tx) = &self.mempool[idx];
+                    for old_input in &old_tx.inputs {
                         // set all utxos from this transaction to false
                         self.utxos
-                            .entry(input.prev_transaction_output_hash)
+                            .entry(old_input.prev_transaction_output_hash)
                             .and_modify(|(marked, _)| {
                                 *marked = false;
                             });
                     }
                     // remove the transaction from the mempool
                     self.mempool.remove(idx);
+                    println!("Replaced transaction in mempool due to double-spend");
                 } else {
-                    // if, somehow, there is no matching transaction,
-                    // set this utxo to false
+                    // if, somehow, there is no matching transaction in mempool despite being marked,
+                    // set this utxo to false so we can proceed
                     self.utxos
                         .entry(input.prev_transaction_output_hash)
                         .and_modify(|(marked, _)| {
@@ -243,24 +295,30 @@ impl Blockchain {
         }
         // push the transaction to the mempool
         self.mempool.push((Utc::now(), transaction));
-        // sort by miner fee
-        self.mempool.sort_by_key(|(_, transaction)| {
-            let all_inputs = transaction
-                .inputs
-                .iter()
-                .map(|input| {
-                    self.utxos
-                        .get(&input.prev_transaction_output_hash)
-                        .expect("BUG: impossible")
-                        .1
-                        .value
-                })
-                .sum::<u64>();
-            let all_outputs: u64 = transaction.outputs.iter().map(|output| output.value).sum();
-            let miner_fee = all_inputs - all_outputs;
-            miner_fee
+        
+        // sort by miner fee (Descending - highest fee first)
+        let utxos = &self.utxos;
+        self.mempool.sort_by(|(_, a), (_, b)| {
+            let fee_a = Self::calculate_tx_fee(utxos, a).unwrap_or(0);
+            let fee_b = Self::calculate_tx_fee(utxos, b).unwrap_or(0);
+            fee_b.cmp(&fee_a)
         });
         Ok(())
+    }
+
+    fn calculate_tx_fee(
+        utxos: &HashMap<Hash, (bool, TransactionOutput)>,
+        transaction: &Transaction,
+    ) -> Option<u64> {
+        let mut input_value = 0;
+        for input in &transaction.inputs {
+            input_value += utxos.get(&input.prev_transaction_output_hash)?.1.value;
+        }
+        let output_value: u64 = transaction.outputs.iter().map(|output| output.value).sum();
+        if input_value < output_value {
+            return None;
+        }
+        Some(input_value - output_value)
     }
 
     pub fn cleanup_mempool(&mut self) {

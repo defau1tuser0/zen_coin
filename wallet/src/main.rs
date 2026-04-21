@@ -4,7 +4,6 @@ use clap::Parser;
 use cursive::views::TextContent;
 use tracing::info;
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 mod core;
@@ -14,13 +13,13 @@ mod util;
 
 use core::Core;
 use tasks::{handle_transactions, ui_task, update_balance, update_utxos};
-use util::{big_mode_zen, setup_panic_hook, setup_tracing};
+use util::{setup_panic_hook, setup_tracing};
 
 #[derive(Parser)]
 #[command(author, version, about, long_about = None)]
 struct Cli {
-    #[arg(short, long, value_name = "FILE", default_value_os_t = PathBuf::from("wallet_config.toml"))]
-    config: PathBuf,
+    #[arg(short, long, default_value = "default")]
+    profile: String,
 
     #[arg(short, long, value_name = "ADDRESS")]
     node: Option<String>,
@@ -35,12 +34,12 @@ async fn main() -> Result<()> {
 
     let cli = Cli::parse();
 
-    info!("Loading config from: {:?}", cli.config);
-    let mut core = Core::load(cli.config.clone()).await?;
+    info!("Loading profile: {}", cli.profile);
+    let mut core = Core::load(&cli.profile).await?;
 
     if let Some(node) = cli.node {
         info!("Overriding default node with: {}", node);
-        let mut config = core.config.lock().await;
+        let mut config = core.wallet.config.write().await;
         config.default_node = node;
     }
 
@@ -50,7 +49,7 @@ async fn main() -> Result<()> {
     let core = Arc::new(core);
 
     info!("Starting background tasks");
-    let balance_content = TextContent::new(big_mode_zen(&core));
+    let balance_content = TextContent::new("Loading balance...");
 
     tokio::select! {
         _ = ui_task(core.clone(), balance_content.clone()).await => (),

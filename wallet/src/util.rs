@@ -7,7 +7,7 @@ use tracing::*;
 use tracing_appender::rolling::{RollingFileAppender, Rotation};
 use tracing_subscriber::{EnvFilter, fmt, prelude::*};
 
-use crate::core::{Config, Core, FeeConfig, FeeType, Recipient};
+use crate::core::Core;
 
 /// Initialize tracing to save logs into the logs/ folder
 pub fn setup_tracing() -> Result<()> {
@@ -39,5 +39,10 @@ pub fn z_to_zen(z: u64) -> String {
 
 /// Make it big lmao
 pub fn big_mode_zen(core: &Core) -> String {
-    text_to_ascii_art::to_art(z_to_zen(core.get_balance()), "standard", 0, 0, 0).unwrap()
+    text_to_ascii_art::to_art(z_to_zen(core.get_balance_blocking()), "standard", 0, 0, 0).unwrap()
+}
+
+/// Async version for background tasks
+pub async fn big_mode_zen_async(core: &Core) -> String {
+    text_to_ascii_art::to_art(z_to_zen(core.get_balance_async().await), "standard", 0, 0, 0).unwrap()
 }
