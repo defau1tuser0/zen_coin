@@ -32,14 +32,42 @@ pub struct FeeConfig {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct SentHistoryRecord {
+    pub tx_id: String,
+    pub amount: u64,
+    pub related_address: String,
+    pub timestamp: Option<i64>,
+    #[serde(default)]
+    pub owned_output_hashes: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct ReceivedHistoryRecord {
+    pub tx_id: String,
+    pub amount: u64,
+    pub related_address: String,
+    pub timestamp: Option<i64>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct WalletConfig {
     pub mnemonic: Option<String>,
+    #[serde(default)]
+    pub display_name: String,
+    #[serde(default)]
+    pub wallet_pin_hash: String,
+    #[serde(default)]
+    pub mnemonic_pin_hash: String,
     #[serde(default)]
     pub receive_index: u32,
     #[serde(default)]
     pub change_index: u32,
     #[serde(default)]
     pub contacts: Vec<Recipient>,
+    #[serde(default)]
+    pub sent_history: Vec<SentHistoryRecord>,
+    #[serde(default)]
+    pub received_history: Vec<ReceivedHistoryRecord>,
     pub default_node: String,
     pub fee_config: FeeConfig,
 }
@@ -48,9 +76,14 @@ impl Default for WalletConfig {
     fn default() -> Self {
         Self {
             mnemonic: Some(generate_mnemonic()),
+            display_name: String::new(),
+            wallet_pin_hash: String::new(),
+            mnemonic_pin_hash: String::new(),
             receive_index: 0,
             change_index: 0,
             contacts: vec![],
+            sent_history: vec![],
+            received_history: vec![],
             default_node: "127.0.0.1:9000".to_string(),
             fee_config: FeeConfig {
                 fee_type: FeeType::Fixed,
@@ -89,13 +122,13 @@ impl WalletConfig {
         Ok(profiles)
     }
 
-    pub(crate) fn load(path: &Path) -> anyhow::Result<Self> {
+    pub fn load(path: &Path) -> anyhow::Result<Self> {
         let content = fs::read_to_string(path)?;
         let config: Self = toml::from_str(&content)?;
         Ok(config)
     }
 
-    pub(crate) fn save(&self, path: &Path) -> anyhow::Result<()> {
+    pub fn save(&self, path: &Path) -> anyhow::Result<()> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }

@@ -1,0 +1,370 @@
+use std::sync::Arc;
+use tokio::net::TcpStream;
+use tokio::sync::{Mutex, MutexGuard};
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use zen_coin_lib::crypto::generate_mnemonic;
+use zen_coin_lib::network::Message;
+use zen_coin_lib::sha256::Hash;
+use zen_coin_lib::wallet::Wallet;
+use zen_coin_lib::wallet_config::{ReceivedHistoryRecord, SentHistoryRecord, WalletConfig};
+
+#[derive(serde::Serialize)]
+pub enum WalletStatus {
+    Uninitialized,
+    Locked,
+    Ready,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TransactionHistoryEntry {
+    pub tx_id: String,
+    pub amount: i64,
+    pub direction: String,
+    pub timestamp: Option<i64>,
+    pub related_address: String,
+}
+
+pub struct WalletService {
+    profile: String,
+    wallet: Arc<Mutex<Option<Wallet>>>,
+    stream: Arc<Mutex<Option<TcpStream>>>,
+}
+
+impl WalletService {
+    pub fn new() -> Self {
+        Self {
+            profile: "default".to_string(),
+            wallet: Arc::new(Mutex::new(None)),
+            stream: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    fn get_profile_path(&self) -> PathBuf {
+        WalletConfig::get_path_for_profile(&self.profile).expect("failed to get profile path")
+    }
+
+    pub async fn get_status(&self) -> WalletStatus {
+        let wallet = self.wallet.lock().await;
+        if wallet.is_some() {
+            WalletStatus::Ready
+        } else if self.get_profile_path().exists() {
+            WalletStatus::Locked
+        } else {
+            WalletStatus::Uninitialized
+        }
+    }
+
+    pub async fn unlock(&self, pin: String) -> Result<(), String> {
+        let profile_path = self.get_profile_path();
+        let config = WalletConfig::load(&profile_path).map_err(|e| e.to_string())?;
+        if !config.wallet_pin_hash.is_empty() && config.wallet_pin_hash != hash_pin(&pin) {
+            return Err("Invalid PIN".to_string());
+        }
+
+        let wallet = Wallet::load_or_create_profile(&self.profile, None).await.map_err(|e| e.to_string())?;
+
+        let mut wallet_lock = self.wallet.lock().await;
+        *wallet_lock = Some(wallet);
+
+        Ok(())
+    }
+
+    pub async fn init_wallet(&self, mnemonic: String, display_name: String, wallet_pin: String, mnemonic_pin: String) -> Result<(), String> {
+        let normalized_name = display_name.trim();
+        if normalized_name.is_empty() {
+            return Err("Display name is required".to_string());
+        }
+        if normalized_name.chars().count() > 20 {
+            return Err("Display name must be 20 characters or less".to_string());
+        }
+        validate_pin(&wallet_pin)?;
+        validate_pin(&mnemonic_pin)?;
+
+        let m_opt = if mnemonic.is_empty() { None } else { Some(mnemonic) };
+        let wallet = Wallet::load_or_create_profile(&self.profile, m_opt).await.map_err(|e| e.to_string())?;
+
+        {
+            let mut config = wallet.config.write().await;
+            config.display_name = normalized_name.to_string();
+            config.wallet_pin_hash = hash_pin(&wallet_pin);
+            config.mnemonic_pin_hash = hash_pin(&mnemonic_pin);
+            config.save(&wallet.config_path).map_err(|e| e.to_string())?;
+        }
+
+        let mut wallet_lock = self.wallet.lock().await;
+        *wallet_lock = Some(wallet);
+
+        Ok(())
+    }
+
+    pub async fn change_pin(&self, current_pin: String, new_pin: String) -> Result<(), String> {
+        validate_pin(&new_pin)?;
+
+        let wallet_lock = self.wallet.lock().await;
+        let wallet = wallet_lock.as_ref().ok_or("Wallet locked")?;
+        let mut config = wallet.config.write().await;
+
+        if !config.wallet_pin_hash.is_empty() && config.wallet_pin_hash != hash_pin(&current_pin) {
+            return Err("Invalid current PIN".to_string());
+        }
+
+        config.wallet_pin_hash = hash_pin(&new_pin);
+        config.save(&wallet.config_path).map_err(|e| e.to_string())
+    }
+
+    pub async fn generate_new_mnemonic(&self) -> String {
+        generate_mnemonic()
+    }
+
+    async fn get_stream(&self) -> Result<MutexGuard<'_, Option<TcpStream>>, String> {
+        let mut stream = self.stream.lock().await;
+
+        if stream.is_none() {
+            let connected = TcpStream::connect("127.0.0.1:9000")
+                .await
+                .map_err(|e| format!("failed to connect to node: {e}"))?;
+            *stream = Some(connected);
+        }
+
+        Ok(stream)
+    }
+
+    pub async fn get_address(&self) -> String {
+        let wallet_lock = self.wallet.lock().await;
+        if let Some(wallet) = &*wallet_lock {
+            wallet.get_current_address().await.unwrap_or_else(|_| "Unknown".to_string())
+        } else {
+            "Locked".to_string()
+        }
+    }
+
+    pub async fn get_display_name(&self) -> String {
+        let wallet_lock = self.wallet.lock().await;
+        if let Some(wallet) = &*wallet_lock {
+            let config = wallet.config.read().await;
+            config.display_name.clone()
+        } else {
+            "Unknown".to_string()
+        }
+    }
+
+    pub async fn get_mnemonic(&self, pin: String) -> Result<String, String> {
+        let wallet_lock = self.wallet.lock().await;
+        let wallet = wallet_lock.as_ref().ok_or("Wallet locked")?;
+        let config = wallet.config.read().await;
+
+        if !config.mnemonic_pin_hash.is_empty() && config.mnemonic_pin_hash != hash_pin(&pin) {
+            return Err("Invalid PIN".to_string());
+        }
+
+        config.mnemonic.clone().ok_or_else(|| "No mnemonic found".to_string())
+    }
+
+    pub async fn get_balance(&self) -> u64 {
+        let wallet_lock = self.wallet.lock().await;
+        if let Some(wallet) = &*wallet_lock {
+            wallet.get_balance().await
+        } else {
+            0
+        }
+    }
+
+    pub async fn fetch_utxos(&self) -> Result<(), String> {
+        let wallet_lock = self.wallet.lock().await;
+        let wallet = wallet_lock.as_ref().ok_or("Wallet locked")?;
+        wallet.fetch_utxos().await.map_err(|e| e.to_string())?;
+        self.sync_received_history(wallet).await
+    }
+
+    pub async fn send_transaction(&self, recipient_str: String, amount: u64) -> Result<(), String> {
+        let wallet_lock = self.wallet.lock().await;
+        let wallet = wallet_lock.as_ref().ok_or("Wallet locked")?;
+        
+        let recipient_hash = if let Ok(hash) = zen_coin_lib::sha256::Hash::from_hex(&recipient_str) {
+            hash
+        } else {
+            let config = wallet.config.read().await;
+            config.contacts.iter()
+                .find(|r| r.name == recipient_str)
+                .ok_or_else(|| format!("Recipient not found: {}", recipient_str))?
+                .load_hash()
+                .map_err(|e| e.to_string())?
+        };
+
+        let related_address = recipient_hash.to_string();
+        let tx = wallet.create_transaction(recipient_hash, amount).await.map_err(|e| e.to_string())?;
+        let owned_output_hashes = self
+            .collect_owned_output_hashes(wallet, &tx)
+            .await
+            .map_err(|e| e.to_string())?;
+        let tx_id = tx.hash().to_string();
+
+        let mut stream_lock = self.get_stream().await?;
+        let stream = stream_lock.as_mut().ok_or("Failed to connect to node")?;
+
+        let message = Message::SubmitTransaction(tx);
+        message.send_async(stream).await.map_err(|e| e.to_string())?;
+        self.record_sent_transaction(wallet, SentHistoryRecord {
+            tx_id,
+            amount,
+            related_address,
+            timestamp: Some(current_unix_timestamp()),
+            owned_output_hashes,
+        }).await?;
+
+        Ok(())
+    }
+
+    pub async fn add_contact(&self, address: String) -> Result<(), String> {
+        let _ = zen_coin_lib::sha256::Hash::from_hex(&address)
+            .map_err(|e| format!("Invalid address: {}", e))?;
+        // For now, this is just a placeholder as the GUI doesn't have a contact management UI yet,
+        // but it will correctly use contacts from the shared config if they are there.
+        Ok(())
+    }
+
+    pub async fn get_transaction_history(&self) -> Result<Vec<TransactionHistoryEntry>, String> {
+        let wallet_lock = self.wallet.lock().await;
+        let wallet = wallet_lock.as_ref().ok_or("Wallet locked")?;
+
+        wallet.fetch_utxos().await.map_err(|e| e.to_string())?;
+        self.sync_received_history(wallet).await?;
+
+        let config = wallet.config.read().await;
+        let mut history = Vec::with_capacity(config.sent_history.len() + config.received_history.len());
+
+        history.extend(config.sent_history.iter().map(|record| TransactionHistoryEntry {
+            tx_id: record.tx_id.clone(),
+            amount: -(record.amount as i64),
+            direction: "out".to_string(),
+            timestamp: record.timestamp,
+            related_address: record.related_address.clone(),
+        }));
+
+        history.extend(config.received_history.iter().map(|record| TransactionHistoryEntry {
+            tx_id: record.tx_id.clone(),
+            amount: record.amount as i64,
+            direction: "in".to_string(),
+            timestamp: record.timestamp,
+            related_address: record.related_address.clone(),
+        }));
+
+        history.sort_by(|left, right| {
+            right
+                .timestamp
+                .unwrap_or(i64::MIN)
+                .cmp(&left.timestamp.unwrap_or(i64::MIN))
+                .then_with(|| right.tx_id.cmp(&left.tx_id))
+        });
+
+        Ok(history)
+    }
+
+    async fn sync_received_history(&self, wallet: &Wallet) -> Result<(), String> {
+        let current_utxos = {
+            let state = wallet.state.read().await;
+            state
+                .utxos
+                .iter()
+                .flat_map(|(address, utxos)| {
+                    utxos
+                        .iter()
+                        .cloned()
+                        .map(|utxo| (address.clone(), utxo))
+                        .collect::<Vec<_>>()
+                })
+                .collect::<Vec<_>>()
+        };
+
+        let mut config = wallet.config.write().await;
+        let excluded_output_hashes = config
+            .sent_history
+            .iter()
+            .flat_map(|record| record.owned_output_hashes.iter().cloned())
+            .collect::<std::collections::HashSet<_>>();
+
+        let mut changed = false;
+        for (address, utxo) in current_utxos {
+            let output_hash = utxo.hash().to_string();
+            if excluded_output_hashes.contains(&output_hash) {
+                continue;
+            }
+
+            if config.received_history.iter().any(|record| record.tx_id == output_hash) {
+                continue;
+            }
+
+            config.received_history.push(ReceivedHistoryRecord {
+                tx_id: output_hash,
+                amount: utxo.value,
+                related_address: address,
+                timestamp: Some(current_unix_timestamp()),
+            });
+            changed = true;
+        }
+
+        if changed {
+            config.save(&wallet.config_path).map_err(|e| e.to_string())?;
+        }
+
+        Ok(())
+    }
+
+    async fn collect_owned_output_hashes(
+        &self,
+        wallet: &Wallet,
+        transaction: &zen_coin_lib::types::Transaction,
+    ) -> Result<Vec<String>, String> {
+        let owned_hashes = {
+            let state = wallet.state.read().await;
+            state
+                .path_cache
+                .keys()
+                .map(|address| Hash::from_hex(address))
+                .collect::<Result<std::collections::HashSet<_>, _>>()?
+        };
+
+        Ok(transaction
+            .outputs
+            .iter()
+            .filter(|output| owned_hashes.contains(&output.pubkey_hash))
+            .map(|output| output.hash().to_string())
+            .collect())
+    }
+
+    async fn record_sent_transaction(
+        &self,
+        wallet: &Wallet,
+        record: SentHistoryRecord,
+    ) -> Result<(), String> {
+        let mut config = wallet.config.write().await;
+        if config.sent_history.iter().any(|existing| existing.tx_id == record.tx_id) {
+            return Ok(());
+        }
+
+        config.sent_history.push(record);
+        config.save(&wallet.config_path).map_err(|e| e.to_string())
+    }
+}
+
+fn current_unix_timestamp() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs() as i64)
+        .unwrap_or_default()
+}
+
+fn validate_pin(pin: &str) -> Result<(), String> {
+    if pin.len() != 6 || !pin.chars().all(|char| char.is_ascii_digit()) {
+        return Err("PIN must be exactly 6 digits".to_string());
+    }
+
+    Ok(())
+}
+
+fn hash_pin(pin: &str) -> String {
+    Hash::hash_bytes(pin.as_bytes()).to_string()
+}
