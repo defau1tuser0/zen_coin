@@ -17,7 +17,7 @@ pub struct Core {
 
 impl Core {
     pub async fn load(profile: &str) -> Result<Self> {
-        let wallet = Wallet::load_or_create_profile(profile, None).await?;
+        let wallet = Wallet::load_or_create_profile(profile, None, None).await?;
         let (tx_sender, _) = kanal::bounded(10);
 
         Ok(Core {

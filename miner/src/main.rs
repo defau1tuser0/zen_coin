@@ -226,7 +226,7 @@ async fn main() -> Result<()> {
     let cli = Cli::parse();
 
     println!("Loading reward address from profile: {}", cli.profile);
-    let wallet = Wallet::load_or_create_profile(&cli.profile, None).await
+    let wallet = Wallet::load_or_create_profile(&cli.profile, None, None).await
         .map_err(|e| anyhow!("Failed to load profile '{}': {}", cli.profile, e))?;
     
     let address_str = wallet.get_current_address().await?;

@@ -6,7 +6,7 @@ use zen_coin_lib::network::Message;
 #[tokio::main]
 async fn main() {
     // 1. Load Alice profile
-    let alice_w = Wallet::load_or_create_profile("alice", None).await.unwrap();
+    let alice_w = Wallet::load_or_create_profile("alice", None, None).await.unwrap();
     alice_w.fetch_utxos().await.unwrap();
 
     let balance_z = alice_w.get_balance().await;

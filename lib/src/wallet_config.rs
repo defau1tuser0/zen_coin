@@ -94,16 +94,23 @@ impl Default for WalletConfig {
 }
 
 impl WalletConfig {
-    pub fn get_path_for_profile(profile: &str) -> io::Result<PathBuf> {
+    pub fn get_path_for_profile(profile: &str, base_path: Option<PathBuf>) -> io::Result<PathBuf> {
+        if let Some(base) = base_path {
+            return Ok(base.join("wallets").join(format!("{}.toml", profile)));
+        }
         ProjectDirs::from("com", "defau1tuser0", "zen-coin")
             .map(|proj_dirs| proj_dirs.config_dir().join("wallets").join(format!("{}.toml", profile)))
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Could not determine config directory"))
     }
 
-    pub fn list_profiles() -> io::Result<Vec<String>> {
-        let wallets_dir = ProjectDirs::from("com", "defau1tuser0", "zen-coin")
-            .map(|proj_dirs| proj_dirs.config_dir().join("wallets"))
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Could not determine config directory"))?;
+    pub fn list_profiles(base_path: Option<PathBuf>) -> io::Result<Vec<String>> {
+        let wallets_dir = if let Some(base) = base_path {
+            base.join("wallets")
+        } else {
+            ProjectDirs::from("com", "defau1tuser0", "zen-coin")
+                .map(|proj_dirs| proj_dirs.config_dir().join("wallets"))
+                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "Could not determine config directory"))?
+        };
 
         if !wallets_dir.exists() {
             return Ok(vec![]);

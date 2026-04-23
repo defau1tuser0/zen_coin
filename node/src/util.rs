@@ -33,23 +33,31 @@ pub async fn populate_connections(nodes: &[String]) -> Result<()> {
     for node in nodes {
         println!("connecting to {}", node);
 
-        let mut stream = TcpStream::connect(&node).await?;
+        let mut stream = match TcpStream::connect(&node).await {
+            Ok(s) => s,
+            Err(e) => {
+                println!("failed to connect to node {}: {}", node, e);
+                continue;
+            }
+        };
+
         let message = Message::DiscoverNodes;
-        message.send_async(&mut stream).await?;
-        println!("sent DiscoverNodes to {}", node);
-        let message = Message::receive_async(&mut stream).await?;
+        if message.send_async(&mut stream).await.is_err() { continue; }
+
+        let message = match Message::receive_async(&mut stream).await {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
+
         match message {
             Message::NodeList(child_nodes) => {
-                println!("received NodeList from {}", node);
                 for child_node in child_nodes {
-                    println!("adding node {}", child_node);
-                    let new_stream = TcpStream::connect(&child_node).await?;
-                    crate::NODES.insert(child_node, new_stream);
+                    if let Ok(new_stream) = TcpStream::connect(&child_node).await {
+                        crate::NODES.insert(child_node, new_stream);
+                    }
                 }
             }
-            _ => {
-                println!("unexpected message from {}", node);
-            }
+            _ => ()
         }
 
         crate::NODES.insert(node.clone(), stream);
@@ -69,32 +77,27 @@ pub async fn find_longest_chain_node() -> Result<(String, u32)> {
         .collect::<Vec<_>>();
 
     for node in all_nodes {
-        println!("asking {} for blockchain length", node);
-
-        let mut stream = crate::NODES.get_mut(&node).context("no node")?;
+        let mut stream = match crate::NODES.get_mut(&node) {
+            Some(s) => s,
+            None => continue,
+        };
 
         let message = Message::AskDifference(0);
-        message.send_async(&mut *stream).await.unwrap();
+        if message.send_async(&mut *stream).await.is_err() { continue; }
 
-        println!("sent AskDifference to {}", node);
+        let message = match Message::receive_async(&mut *stream).await {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
 
-        let message = Message::receive_async(&mut *stream).await?;
         match message {
             Message::Difference(count) => {
-                println!("received Difference from {}", node);
                 if count > longest_count {
-                    println!(
-                        "new longest blockchain: \
-                   {} blocks from {node}",
-                        count
-                    );
                     longest_count = count;
                     longest_name = node;
                 }
             }
-            e => {
-                println!("unexpected message from {}: {:?}", node, e);
-            }
+            _ => ()
         }
     }
 
@@ -123,31 +126,35 @@ pub async fn download_blockchain(node: &str, count: u32) -> Result<()> {
 }
 
 pub async fn cleanup() {
-    let mut interval = time::interval(time::Duration::from_secs(30));
+    // Increased to 10 minutes to reduce lock contention
+    let mut interval = time::interval(time::Duration::from_secs(600));
 
     loop {
         interval.tick().await;
 
-        println!("cleaning the mempool from old transactions");
+        println!("SYSTEM: Periodic mempool cleanup...");
         let mut blockchain = crate::BLOCKCHAIN.write().await;
         blockchain.cleanup_mempool();
     }
 }
 
 pub async fn save(name: String) {
-    let mut interval = time::interval(time::Duration::from_secs(15));
+    // Increased to 5 minutes to reduce Disk I/O blocking
+    let mut interval = time::interval(time::Duration::from_secs(300));
 
     loop {
         interval.tick().await;
 
-        println!("saving blockchain to drive...");
+        println!("SYSTEM: Periodic blockchain save to drive...");
         let blockchain = crate::BLOCKCHAIN.read().await;
-        blockchain.save_to_file(name.clone()).unwrap();
+        if let Err(e) = blockchain.save_to_file(name.clone()) {
+            eprintln!("SYSTEM ERROR: Failed to save blockchain: {}", e);
+        }
     }
 }
 
 pub async fn save_now(name: &str) -> Result<()> {
-    println!("saving blockchain to drive...");
+    println!("SYSTEM: Saving blockchain to drive now...");
     let blockchain = crate::BLOCKCHAIN.read().await;
     blockchain.save_to_file(name)?;
     Ok(())

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useLayoutEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { QRCodeCanvas } from "qrcode.react";
 import {
@@ -15,7 +15,17 @@ import {
   UserRound,
   Users,
   Wallet,
+  Settings,
+  Server,
 } from "lucide-react";
+
+import darkSplashVideo from "../assets/opening_animation/Simple_android_ZenDark.mp4";
+import lightSplashVideo from "../assets/opening_animation/Simple_android_ZenLight.mp4";
+
+import plainDarkLogo from "../assets/logo/plain_dark_logo.png";
+import plainLightLogo from "../assets/logo/plain_light_logo.png";
+import glossyDarkLogo from "../assets/logo/glossy_frame_dark_logo.png";
+import glossyLightLogo from "../assets/logo/glossy_frame_light_logo.png";
 
 type WalletStatus = "Uninitialized" | "Locked" | "Ready";
 type View =
@@ -64,7 +74,7 @@ function loadStoredContacts(): Contact[] {
   if (typeof window === "undefined") return [];
 
   try {
-    const rawValue = window.localStorage.getItem(CONTACTS_STORAGE_KEY);
+    const rawValue = localStorage.getItem(CONTACTS_STORAGE_KEY);
     if (!rawValue) return [];
 
     const parsedValue = JSON.parse(rawValue);
@@ -149,7 +159,60 @@ function isValidPin(value: string) {
   return value.length === PIN_LENGTH && /^\d{6}$/.test(value);
 }
 
+function Splash({ theme, onComplete }: { theme: "light" | "dark"; onComplete: () => void }) {
+  const [stage, setStage] = useState<"image" | "video">("image");
+  const [isVisible, setIsVisible] = useState(false);
+  const [isFadingOut, setIsFadingOut] = useState(false);
+  const videoRef = useRef<HTMLVideoElement>(null);
+
+  const videoSrc = theme === "dark" ? darkSplashVideo : lightSplashVideo;
+  const glossyLogo = theme === "dark" ? glossyLightLogo : glossyDarkLogo;
+  const bgColor = theme === "dark" ? "#000000" : "#ffffff";
+
+  useEffect(() => {
+    // Show glossy image for 1.2 seconds, then transition to video
+    const timer = setTimeout(() => {
+      setStage("video");
+    }, 1200);
+    return () => clearTimeout(timer);
+  }, []);
+
+  const handleEnded = () => {
+    setIsFadingOut(true);
+    setTimeout(onComplete, 500);
+  };
+
+  return (
+    <div
+      className={`fixed inset-0 z-[100] flex items-center justify-center overflow-hidden transition-opacity duration-500 ${isFadingOut ? "opacity-0" : "opacity-100"}`}
+      style={{ backgroundColor: bgColor }}
+    >
+      {stage === "image" ? (
+        <img
+          src={glossyLogo}
+          alt="Zen"
+          className="h-40 w-auto object-contain animate-in fade-in zoom-in duration-700"
+        />
+      ) : (
+        <video
+          ref={videoRef}
+          src={videoSrc}
+          autoPlay
+          muted
+          playsInline
+          webkit-playsinline="true"
+          preload="auto"
+          onPlaying={() => setIsVisible(true)}
+          onEnded={handleEnded}
+          className={`h-full w-full object-cover transition-opacity duration-300 ${isVisible ? "opacity-100" : "opacity-0"}`}
+        />
+      )}
+    </div>
+  );
+}
+
 function App() {
+  const [showSplash, setShowSplash] = useState(true);
   const [view, setView] = useState<View>("unlock");
   const [activeTab, setActiveTab] = useState<ReadyTab>("home");
   const [isMenuOpen, setIsMenuOpen] = useState(false);
@@ -166,6 +229,7 @@ function App() {
   const [nextPin, setNextPin] = useState("");
   const [nextPinConfirm, setNextPinConfirm] = useState("");
   const [pinFeedback, setPinFeedback] = useState("");
+  const [statusMessage, setStatusMessage] = useState("");
   const [recipientInput, setRecipientInput] = useState("");
   const [amountZen, setAmountZen] = useState("");
   const [receiveAmountZen, setReceiveAmountZen] = useState("");
@@ -178,18 +242,18 @@ function App() {
   const [contacts, setContacts] = useState<Contact[]>(loadStoredContacts);
   const [activeContactKey, setActiveContactKey] = useState("");
   const [isAddContactOpen, setIsAddContactOpen] = useState(false);
+  const [deletingContact, setDeletingContact] = useState<Contact | null>(null);
   const [contactModalMode, setContactModalMode] = useState<ContactModalMode>("add");
   const [editingContactKey, setEditingContactKey] = useState("");
   const [contactName, setContactName] = useState("");
   const [contactAddress, setContactAddress] = useState("");
   const [contactError, setContactError] = useState("");
   const [isAddressEditable, setIsAddressEditable] = useState(true);
+  const [selectedContact, setSelectedContact] = useState<Contact | null>(null);
 
   const [theme, setTheme] = useState<"light" | "dark">(() => {
-    if (typeof window !== "undefined") {
-      return (window.localStorage.getItem("zen-theme") as "light" | "dark") || "light";
-    }
-    return "light";
+    if (typeof window === "undefined") return "light";
+    return (localStorage.getItem("zen-theme") as "light" | "dark") || "light";
   });
 
   const [mnemonicPin, setMnemonicPin] = useState("");
@@ -200,19 +264,24 @@ function App() {
   const [authenticatedMnemonic, setAuthenticatedMnemonic] = useState("");
   const [isMnemonicLoading, setIsMnemonicLoading] = useState(false);
 
+  const [nodeAddress, setNodeAddress] = useState("");
+  const [isNodeSettingsOpen, setIsNodeSettingsOpen] = useState(false);
+  const [isUpdatingNode, setIsUpdatingNode] = useState(false);
+
+  // Apply theme immediately to avoid flash
+  useLayoutEffect(() => {
+    if (typeof window === "undefined") return;
+    document.documentElement.classList.toggle("dark", theme === "dark");
+    localStorage.setItem("zen-theme", theme);
+  }, [theme]);
+
   useEffect(() => {
     void checkStatus();
   }, []);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    document.documentElement.classList.toggle("dark", theme === "dark");
-    window.localStorage.setItem("zen-theme", theme);
-  }, [theme]);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    window.localStorage.setItem(CONTACTS_STORAGE_KEY, JSON.stringify(contacts));
+    localStorage.setItem(CONTACTS_STORAGE_KEY, JSON.stringify(contacts));
   }, [contacts]);
 
   useEffect(() => {
@@ -236,6 +305,16 @@ function App() {
   }, [pinFeedback]);
 
   useEffect(() => {
+    if (!statusMessage) return;
+
+    const timeout = window.setTimeout(() => {
+      setStatusMessage("");
+    }, 3000);
+
+    return () => window.clearTimeout(timeout);
+  }, [statusMessage]);
+
+  useEffect(() => {
     return () => {
       void invoke("set_window_protection", { protected: false });
     };
@@ -246,14 +325,16 @@ function App() {
       view === "home" ||
       view === "contacts" ||
       view === "history" ||
+      view === "profile" ||
       view === "pin-change" ||
       view === "receive" ||
       view === "send";
     if (!walletReady) return;
 
+    // Slower refresh (10s) to be more mobile-friendly
     const interval = window.setInterval(() => {
       void refresh();
-    }, 5000);
+    }, 10000);
 
     return () => window.clearInterval(interval);
   }, [view]);
@@ -286,11 +367,34 @@ function App() {
       const addr = await invoke<string>("get_address");
       const bal = await invoke<number>("refresh_balance");
       const name = await invoke<string>("get_display_name");
+      const node = await invoke<string>("get_node_address");
       setAddress(addr);
       setBalance(bal);
       setDisplayName(name);
+      setNodeAddress(node);
+      // Clear error if loading successful
+      setErrorMessage("");
     } catch (error) {
       setErrorMessage(String(error));
+    }
+  }
+
+  async function handleUpdateNode() {
+    setIsUpdatingNode(true);
+    setErrorMessage("");
+    setStatusMessage("Connecting...");
+    try {
+      await invoke("update_node_address", { address: nodeAddress });
+      setStatusMessage("Node connected and updated!");
+      setIsNodeSettingsOpen(false);
+      await loadWallet();
+    } catch (error) {
+      setStatusMessage("");
+      setErrorMessage(String(error));
+      const current = await invoke<string>("get_node_address");
+      setNodeAddress(current);
+    } finally {
+      setIsUpdatingNode(false);
     }
   }
 
@@ -365,6 +469,10 @@ function App() {
     try {
       const nextBalance = await invoke<number>("refresh_balance");
       setBalance(nextBalance);
+      // Clear connection errors on success
+      if (errorMessage && errorMessage.includes("Connection")) {
+          setErrorMessage("");
+      }
     } catch (error) {
       setErrorMessage(String(error));
     }
@@ -383,6 +491,7 @@ function App() {
     setView(nextView);
     setActiveTab(nextView === "contacts" ? "contacts" : "home");
     setIsMenuOpen(false);
+    setSelectedContact(null);
   }
 
   function normalizePinInput(value: string) {
@@ -454,7 +563,7 @@ function App() {
   }
 
   async function handleChangePin() {
-    if (!isValidPin(currentPin) || !isValidPin(nextPin)) {
+    if (!isValidPin(currentPin) || !isValidPin(currentPin)) {
       setErrorMessage("PIN must be exactly 6 digits.");
       return;
     }
@@ -465,7 +574,7 @@ function App() {
     }
 
     try {
-      await invoke("change_pin", { currentPin, newPin: nextPin });
+      await invoke("change_pin", { currentPin, new_pin: nextPin });
       setCurrentPin("");
       setNextPin("");
       setNextPinConfirm("");
@@ -534,7 +643,7 @@ function App() {
     setContacts([]);
     setActiveContactKey("");
     if (typeof window !== "undefined") {
-      window.localStorage.removeItem(CONTACTS_STORAGE_KEY);
+      localStorage.removeItem(CONTACTS_STORAGE_KEY);
     }
   }
 
@@ -564,7 +673,7 @@ function App() {
     setContactName(contact.name);
     setContactAddress(contact.address);
     setContactError("");
-    setIsAddressEditable(false);
+    setIsAddressEditable(true);
     setIsAddContactOpen(true);
     setActiveContactKey("");
   }
@@ -626,6 +735,7 @@ function App() {
     setRecipientInput(contact.address);
     setAmountZen("");
     setQrAmountLocked(false);
+    setSelectedContact(contact);
     setView("send");
     setActiveTab("home");
     setIsMenuOpen(false);
@@ -674,18 +784,18 @@ function App() {
     return (
       <div className="flex flex-1 flex-col px-6 pb-8 pt-6">
         <div className="flex flex-col items-center justify-center py-4">
-          <div className="flex h-20 w-20 items-center justify-center rounded-full bg-neutral-100 dark:bg-neutral-800 dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 dark:text-neutral-100">
+          <div className="flex h-20 w-20 items-center justify-center rounded-full bg-neutral-100 dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100">
             <UserRound className="h-10 w-10" />
           </div>
-          <h2 className="mt-4 text-2xl font-semibold text-neutral-950 dark:text-white dark:text-white">{displayName || "Zen User"}</h2>
-          <div className="mt-2 flex items-center gap-2 rounded-full bg-neutral-100 dark:bg-neutral-800 dark:bg-neutral-800 px-3 py-1.5 text-xs font-medium text-neutral-600 dark:text-neutral-400 dark:text-neutral-400">
+          <h2 className="mt-4 text-2xl font-semibold text-neutral-950 dark:text-white">{displayName || "Zen User"}</h2>
+          <div className="mt-2 flex items-center gap-2 rounded-full bg-neutral-100 dark:bg-neutral-800 px-3 py-1.5 text-xs font-medium text-neutral-600 dark:text-neutral-400">
             <span className="max-w-[180px] truncate">{address}</span>
             <button
               onClick={() => {
-                void window.navigator.clipboard.writeText(address);
+                void navigator.clipboard.writeText(address);
                 setCopyFeedback("Address copied");
               }}
-              className="text-neutral-400 transition hover:text-neutral-950 dark:text-white dark:text-white"
+              className="text-neutral-400 transition hover:text-neutral-950 dark:text-white"
             >
               {copyFeedback === "Address copied" ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
             </button>
@@ -693,18 +803,18 @@ function App() {
         </div>
 
         <div className="mt-6 space-y-4">
-          <div className="rounded-[2rem] border border-neutral-200 dark:border-neutral-800 dark:border-neutral-800 bg-white dark:bg-neutral-950 dark:bg-neutral-950 p-5 shadow-sm">
-            <h3 className="flex items-center gap-2 text-base font-semibold text-neutral-950 dark:text-white dark:text-white">
+          <div className="rounded-[2rem] border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 p-5 shadow-sm">
+            <h3 className="flex items-center gap-2 text-base font-semibold text-neutral-950 dark:text-white">
               <ShieldCheck className="h-5 w-5 text-emerald-600" />
               Mnemonic seed phrase
             </h3>
-            <p className="mt-2 text-sm text-neutral-500 dark:text-neutral-400 dark:text-neutral-400">Your mnemonic is the master key to your funds. Never share it.</p>
+            <p className="mt-2 text-sm text-neutral-500 dark:text-neutral-400">Your mnemonic is the master key to your funds. Never share it.</p>
 
             {authenticatedMnemonic ? (
-              <div className="mt-4 select-none rounded-[1.5rem] bg-neutral-50 dark:bg-neutral-900 dark:bg-neutral-900 p-4 font-mono text-sm leading-relaxed text-neutral-950 dark:text-white dark:text-white">
+              <div className="mt-4 select-none rounded-[1.5rem] bg-neutral-50 dark:bg-neutral-900 p-4 font-mono text-sm leading-relaxed text-neutral-950 dark:text-white">
                 <div className="flex flex-wrap gap-2">
                   {authenticatedMnemonic.split(" ").map((word, index) => (
-                    <div key={index} className="flex gap-1.5 rounded-lg bg-white dark:bg-neutral-950 dark:bg-neutral-950 px-2 py-1 border border-neutral-200 dark:border-neutral-800 dark:border-neutral-800">
+                    <div key={index} className="flex gap-1.5 rounded-lg bg-white dark:bg-neutral-950 px-2 py-1 border border-neutral-200 dark:border-neutral-800">
                       <span className="text-neutral-400">{index + 1}.</span>
                       <span className="font-semibold">{word}</span>
                     </div>
@@ -716,7 +826,7 @@ function App() {
               </div>
             ) : (
               <div className="mt-4">
-                <label htmlFor="mnemonic-auth-pin" className="text-sm font-medium text-neutral-700 dark:text-neutral-300 dark:text-neutral-300">
+                <label htmlFor="mnemonic-auth-pin" className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
                   Enter Mnemonic PIN to view
                 </label>
                 <div className="mt-2 flex gap-2">
@@ -725,7 +835,7 @@ function App() {
                     type="password"
                     inputMode="numeric"
                     maxLength={PIN_LENGTH}
-                    className="w-full rounded-[1.5rem] border border-neutral-200 dark:border-neutral-800 dark:border-neutral-800 bg-white dark:bg-neutral-950 dark:bg-neutral-950 px-4 py-3 text-center text-xl tracking-[0.5em] text-neutral-950 dark:text-white dark:text-white focus:border-neutral-400 focus:outline-none"
+                    className="w-full rounded-[1.5rem] border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 px-4 py-3 text-center text-xl tracking-[0.5em] text-neutral-950 dark:text-white focus:border-neutral-400 focus:outline-none"
                     placeholder="******"
                     value={mnemonicPinInput}
                     onChange={(event) => setMnemonicPinInput(normalizePinInput(event.target.value))}
@@ -733,7 +843,7 @@ function App() {
                   <button
                     disabled={!isValidPin(mnemonicPinInput) || isMnemonicLoading}
                     onClick={() => void handleMnemonicAuth()}
-                    className="inline-flex items-center justify-center rounded-[1.5rem] bg-neutral-950 px-5 text-sm font-semibold text-white transition hover:bg-neutral-800 disabled:bg-neutral-300"
+                    className="inline-flex items-center justify-center rounded-[1.5rem] bg-neutral-200 dark:bg-neutral-800 px-5 text-sm font-semibold text-black dark:text-white transition hover:bg-neutral-400 dark:hover:bg-neutral-500"
                   >
                     {isMnemonicLoading ? "..." : "Unlock"}
                   </button>
@@ -743,49 +853,106 @@ function App() {
           </div>
 
           <button
-            onClick={() => setView("pin-change")}
-            className="flex w-full items-center justify-between rounded-[1.75rem] border border-neutral-200 dark:border-neutral-800 dark:border-neutral-800 bg-white dark:bg-neutral-950 dark:bg-neutral-950 px-6 py-4 transition hover:bg-neutral-50 dark:bg-neutral-900 dark:bg-neutral-900"
+            onClick={() => setIsNodeSettingsOpen(true)}
+            className="flex w-full items-center justify-between rounded-[1.75rem] border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 px-6 py-4 transition hover:bg-neutral-50 dark:hover:bg-neutral-900"
           >
             <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-neutral-100 dark:bg-neutral-800 dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 dark:text-neutral-100">
+              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-neutral-100 dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100">
+                <Server className="h-5 w-5" />
+              </div>
+              <div className="text-left">
+                <div className="text-sm font-semibold text-neutral-950 dark:text-white">Node Settings</div>
+                <div className="text-xs text-neutral-500 dark:text-neutral-400">Manage connection</div>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="text-[10px] font-mono text-neutral-400">{nodeAddress}</span>
+              <Settings className="h-4 w-4 text-neutral-400" />
+            </div>
+          </button>
+
+          <button
+            onClick={() => setView("pin-change")}
+            className="flex w-full items-center justify-between rounded-[1.75rem] border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 px-6 py-4 transition hover:bg-neutral-50 dark:hover:bg-neutral-900"
+          >
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-neutral-100 dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100">
                 <Lock className="h-5 w-5" />
               </div>
               <div className="text-left">
-                <div className="text-sm font-semibold text-neutral-950 dark:text-white dark:text-white">Change Wallet PIN</div>
-                <div className="text-xs text-neutral-500 dark:text-neutral-400 dark:text-neutral-400">Security settings</div>
+                <div className="text-sm font-semibold text-neutral-950 dark:text-white">Change Wallet PIN</div>
+                <div className="text-xs text-neutral-500 dark:text-neutral-400">Security settings</div>
               </div>
             </div>
             <ArrowLeft className="h-5 w-5 rotate-180 text-neutral-400" />
           </button>
         </div>
+
+        {isNodeSettingsOpen && (
+          <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[1px] px-6">
+            <div className="relative w-full max-w-[340px] rounded-[2.5rem] bg-white dark:bg-neutral-900 p-6 shadow-2xl animate-in zoom-in-95 duration-200">
+              <h2 className="text-xl font-bold tracking-tight text-neutral-950 dark:text-white text-center">Node Address</h2>
+              <p className="mt-2 text-xs text-neutral-500 dark:text-neutral-400 text-center">
+                Enter your computer's IP address and port (e.g., 192.168.1.5:9000).
+              </p>
+
+              <div className="mt-6">
+                <input
+                  type="text"
+                  placeholder="Leave empty to use defaults"
+                  className="w-full bg-neutral-50 dark:bg-neutral-800 border-2 border-transparent focus:border-neutral-950 dark:focus:border-white rounded-2xl px-4 py-3 text-base font-mono font-semibold text-neutral-950 dark:text-white focus:outline-none transition-all"
+                  value={nodeAddress}
+                  onChange={(e) => setNodeAddress(e.target.value)}
+                />
+              </div>
+
+              <div className="mt-8 grid grid-cols-2 gap-3">
+                <button
+                  onClick={() => setIsNodeSettingsOpen(false)}
+                  className="rounded-2xl bg-neutral-100 dark:bg-neutral-800 py-3.5 text-sm font-bold text-neutral-950 dark:text-white transition active:scale-95"
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={handleUpdateNode}
+                  disabled={isUpdatingNode}
+                  className="rounded-2xl bg-neutral-950 dark:bg-white text-white dark:text-black py-3.5 text-sm font-bold transition active:scale-95 disabled:opacity-20"
+                >
+                  {isUpdatingNode ? "..." : (nodeAddress.trim() === "" ? "Reset to Default" : "Save")}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
 
   function renderOnboarding() {
+    const logoSrc = theme === "dark" ? plainLightLogo : plainDarkLogo;
     return (
       <div className="flex flex-1 flex-col justify-center px-6 py-12 text-center">
-        <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-neutral-100 dark:bg-neutral-800 dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 dark:text-neutral-100">
-          <Wallet className="h-10 w-10" />
+        <div className="mx-auto flex h-24 w-auto items-center justify-center">
+          <img src={logoSrc} alt="Zen Logo" className="h-full w-auto object-contain" />
         </div>
         <div className="mt-8 space-y-2">
-          <h1 className="text-3xl font-semibold text-neutral-950 dark:text-white dark:text-white">Zen Coin Wallet</h1>
-          <p className="text-sm text-neutral-500 dark:text-neutral-400 dark:text-neutral-400">Your decentralized peer-to-peer cryptocurrency.</p>
+          <h1 className="text-3xl font-semibold text-neutral-950 dark:text-white">Zen Coin Wallet</h1>
+          <p className="text-sm text-neutral-500 dark:text-neutral-400">Your decentralized peer-to-peer cryptocurrency.</p>
         </div>
         <div className="mt-8 text-left">
-          <label htmlFor="wallet-display-name" className="text-sm font-medium text-neutral-700 dark:text-neutral-300 dark:text-neutral-300">
+          <label htmlFor="wallet-display-name" className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
             Your name
           </label>
           <input
             id="wallet-display-name"
             type="text"
             maxLength={DISPLAY_NAME_LIMIT}
-            className="mt-2 w-full rounded-[1.75rem] border border-neutral-200 dark:border-neutral-800 dark:border-neutral-800 bg-white dark:bg-neutral-950 dark:bg-neutral-950 px-4 py-4 text-base text-neutral-950 dark:text-white dark:text-white focus:border-neutral-400 focus:outline-none"
+            className="mt-2 w-full rounded-[1.75rem] border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 px-4 py-4 text-base text-neutral-950 dark:text-white focus:border-neutral-400 focus:outline-none"
             placeholder="Enter your name"
             value={walletDisplayName}
             onChange={(event) => setWalletDisplayName(event.target.value)}
           />
-          <div className="mt-2 text-right text-xs text-neutral-500 dark:text-neutral-400 dark:text-neutral-400">
+          <div className="mt-2 text-right text-xs text-neutral-500 dark:text-neutral-400">
             {walletDisplayName.trim().length}/{DISPLAY_NAME_LIMIT}
           </div>
         </div>
@@ -800,7 +967,7 @@ function App() {
           </button>
           <button
             onClick={() => setView("import")}
-            className="flex items-center justify-center gap-3 rounded-[1.75rem] border border-neutral-200 dark:border-neutral-800 dark:border-neutral-800 bg-white dark:bg-neutral-950 dark:bg-neutral-950 px-5 py-4 text-base font-semibold text-neutral-950 dark:text-white dark:text-white transition hover:bg-neutral-50 dark:bg-neutral-900 dark:bg-neutral-900"
+            className="flex items-center justify-center gap-3 rounded-[1.75rem] border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 px-5 py-4 text-base font-semibold text-neutral-950 dark:text-white transition hover:bg-neutral-50 dark:hover:bg-neutral-900"
           >
             <Download className="h-5 w-5" />
             Import Existing Wallet
@@ -821,15 +988,15 @@ function App() {
             setErrorMessage("");
             setView("profile");
           }}
-          className="inline-flex w-fit items-center gap-2 rounded-full px-1 py-1 text-sm font-medium text-neutral-600 dark:text-neutral-400 dark:text-neutral-400 transition hover:text-neutral-950 dark:text-white dark:text-white"
+          className="inline-flex w-fit items-center gap-2 rounded-full px-1 py-1 text-sm font-medium text-neutral-600 dark:text-neutral-400 transition hover:text-neutral-950 dark:text-white"
         >
           <ArrowLeft className="h-4 w-4" />
           Back
         </button>
-        <div className="mt-5 rounded-[2rem] border border-neutral-200 dark:border-neutral-800 dark:border-neutral-800 bg-white dark:bg-neutral-950 dark:bg-neutral-950 p-5 shadow-sm">
-          <h2 className="text-xl font-semibold text-neutral-950 dark:text-white dark:text-white">Change Wallet PIN</h2>
+        <div className="mt-5 rounded-[2rem] border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 p-5 shadow-sm">
+          <h2 className="text-xl font-semibold text-neutral-950 dark:text-white">Change Wallet PIN</h2>
           <div className="mt-5">
-            <label htmlFor="current-pin" className="text-sm font-medium text-neutral-700 dark:text-neutral-300 dark:text-neutral-300">
+            <label htmlFor="current-pin" className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
               Current PIN
             </label>
             <input
@@ -837,14 +1004,14 @@ function App() {
               type="password"
               inputMode="numeric"
               maxLength={PIN_LENGTH}
-              className="mt-2 w-full rounded-[1.5rem] border border-neutral-200 dark:border-neutral-800 dark:border-neutral-800 bg-white dark:bg-neutral-950 dark:bg-neutral-950 px-4 py-4 text-center text-2xl tracking-[0.8em] text-neutral-950 dark:text-white dark:text-white focus:border-neutral-400 focus:outline-none"
+              className="mt-2 w-full rounded-[1.5rem] border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 px-4 py-4 text-center text-2xl tracking-[0.8em] text-neutral-950 dark:text-white focus:border-neutral-400 focus:outline-none"
               placeholder="******"
               value={currentPin}
               onChange={(event) => setCurrentPin(normalizePinInput(event.target.value))}
             />
           </div>
           <div className="mt-4">
-            <label htmlFor="next-pin" className="text-sm font-medium text-neutral-700 dark:text-neutral-300 dark:text-neutral-300">
+            <label htmlFor="next-pin" className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
               New PIN
             </label>
             <input
@@ -852,14 +1019,14 @@ function App() {
               type="password"
               inputMode="numeric"
               maxLength={PIN_LENGTH}
-              className="mt-2 w-full rounded-[1.5rem] border border-neutral-200 dark:border-neutral-800 dark:border-neutral-800 bg-white dark:bg-neutral-950 dark:bg-neutral-950 px-4 py-4 text-center text-2xl tracking-[0.8em] text-neutral-950 dark:text-white dark:text-white focus:border-neutral-400 focus:outline-none"
+              className="mt-2 w-full rounded-[1.5rem] border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 px-4 py-4 text-center text-2xl tracking-[0.8em] text-neutral-950 dark:text-white focus:border-neutral-400 focus:outline-none"
               placeholder="******"
               value={nextPin}
               onChange={(event) => setNextPin(normalizePinInput(event.target.value))}
             />
           </div>
           <div className="mt-4">
-            <label htmlFor="next-pin-confirm" className="text-sm font-medium text-neutral-700 dark:text-neutral-300 dark:text-neutral-300">
+            <label htmlFor="next-pin-confirm" className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
               Re-enter new PIN
             </label>
             <input
@@ -867,7 +1034,7 @@ function App() {
               type="password"
               inputMode="numeric"
               maxLength={PIN_LENGTH}
-              className="mt-2 w-full rounded-[1.5rem] border border-neutral-200 dark:border-neutral-800 dark:border-neutral-800 bg-white dark:bg-neutral-950 dark:bg-neutral-950 px-4 py-4 text-center text-2xl tracking-[0.8em] text-neutral-950 dark:text-white dark:text-white focus:border-neutral-400 focus:outline-none"
+              className="mt-2 w-full rounded-[1.5rem] border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 px-4 py-4 text-center text-2xl tracking-[0.8em] text-neutral-950 dark:text-white focus:border-neutral-400 focus:outline-none"
               placeholder="******"
               value={nextPinConfirm}
               onChange={(event) => setNextPinConfirm(normalizePinInput(event.target.value))}
@@ -895,23 +1062,23 @@ function App() {
     return (
       <div className="flex flex-1 flex-col px-6 py-8">
         <div className="space-y-2">
-          <h2 className="text-2xl font-semibold text-neutral-950 dark:text-white dark:text-white">Backup Mnemonic</h2>
-          <p className="text-sm text-neutral-500 dark:text-neutral-400 dark:text-neutral-400">
+          <h2 className="text-2xl font-semibold text-neutral-950 dark:text-white">Backup Mnemonic</h2>
+          <p className="text-sm text-neutral-500 dark:text-neutral-400">
             Write down these 12 words in order. This is the only way to recover your funds.
           </p>
         </div>
         <div className="mt-6 rounded-[2rem] border border-amber-200 bg-amber-50 p-5">
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
             {mnemonic.split(" ").map((word, index) => (
-              <div key={`${word}-${index}`} className="rounded-2xl bg-white dark:bg-neutral-950 dark:bg-neutral-950 px-3 py-2 text-left shadow-sm">
+              <div key={`${word}-${index}`} className="rounded-2xl bg-white dark:bg-neutral-950 px-3 py-2 text-left shadow-sm">
                 <div className="text-xs text-amber-500">{index + 1}</div>
                 <div className="font-mono text-sm font-semibold text-amber-950">{word}</div>
               </div>
             ))}
           </div>
         </div>
-        <div className="mt-5 rounded-[1.5rem] bg-neutral-100 dark:bg-neutral-800 dark:bg-neutral-800 p-4 text-sm text-neutral-600 dark:text-neutral-400 dark:text-neutral-400">
-          <ShieldCheck className="mb-2 h-4 w-4 text-neutral-900 dark:text-neutral-100 dark:text-neutral-100" />
+        <div className="mt-5 rounded-[1.5rem] bg-neutral-100 dark:bg-neutral-800 p-4 text-sm text-neutral-600 dark:text-neutral-400">
+          <ShieldCheck className="mb-2 h-4 w-4 text-neutral-900 dark:text-neutral-100" />
           Never share this phrase. Anyone with these words can take your coins.
         </div>
         <button
@@ -931,33 +1098,33 @@ function App() {
         <div className="flex items-center gap-3">
           <button
             onClick={() => setView("onboarding")}
-            className="inline-flex h-10 w-10 items-center justify-center rounded-full text-neutral-500 dark:text-neutral-400 dark:text-neutral-400 transition hover:bg-neutral-100 dark:bg-neutral-800 dark:bg-neutral-800 hover:text-neutral-900 dark:text-neutral-100 dark:text-neutral-100"
+            className="inline-flex h-10 w-10 items-center justify-center rounded-full text-neutral-500 dark:text-neutral-400 transition hover:bg-neutral-100 dark:hover:bg-neutral-800 hover:text-neutral-900 dark:text-neutral-100"
           >
             <ArrowLeft className="h-5 w-5" />
           </button>
-          <h2 className="text-2xl font-semibold text-neutral-950 dark:text-white dark:text-white">Import Wallet</h2>
+          <h2 className="text-2xl font-semibold text-neutral-950 dark:text-white">Import Wallet</h2>
         </div>
         <div className="mt-6 space-y-4">
           <div>
-            <label htmlFor="import-display-name" className="text-sm font-medium text-neutral-700 dark:text-neutral-300 dark:text-neutral-300">
+            <label htmlFor="import-display-name" className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
               Your name
             </label>
             <input
               id="import-display-name"
               type="text"
               maxLength={DISPLAY_NAME_LIMIT}
-              className="mt-2 w-full rounded-[1.75rem] border border-neutral-200 dark:border-neutral-800 dark:border-neutral-800 bg-white dark:bg-neutral-950 dark:bg-neutral-950 px-4 py-4 text-base text-neutral-950 dark:text-white dark:text-white focus:border-neutral-400 focus:outline-none"
+              className="mt-2 w-full rounded-[1.75rem] border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 px-4 py-4 text-base text-neutral-950 dark:text-white focus:border-neutral-400 focus:outline-none"
               placeholder="Enter your name"
               value={walletDisplayName}
               onChange={(event) => setWalletDisplayName(event.target.value)}
             />
-            <div className="mt-2 text-right text-xs text-neutral-500 dark:text-neutral-400 dark:text-neutral-400">
+            <div className="mt-2 text-right text-xs text-neutral-500 dark:text-neutral-400">
               {walletDisplayName.trim().length}/{DISPLAY_NAME_LIMIT}
             </div>
           </div>
-          <p className="text-sm text-neutral-500 dark:text-neutral-400 dark:text-neutral-400">Paste your 12-word mnemonic phrase below.</p>
+          <p className="text-sm text-neutral-500 dark:text-neutral-400">Paste your 12-word mnemonic phrase below.</p>
           <textarea
-            className="h-32 w-full rounded-[1.75rem] border border-neutral-200 dark:border-neutral-800 dark:border-neutral-800 bg-white dark:bg-neutral-950 dark:bg-neutral-950 px-4 py-4 font-mono text-sm text-neutral-900 dark:text-neutral-100 dark:text-neutral-100 focus:border-neutral-400 focus:outline-none"
+            className="h-32 w-full rounded-[1.75rem] border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 px-4 py-4 font-mono text-sm text-neutral-900 dark:text-neutral-100 focus:border-neutral-400 focus:outline-none"
             placeholder="word1 word2 ..."
             value={importMnemonic}
             onChange={(event) => setImportMnemonic(event.target.value)}
@@ -991,13 +1158,13 @@ function App() {
                   setView(pinSetupSource === "create" ? "create-backup" : "import");
                 }
               }}
-              className="inline-flex h-10 w-10 items-center justify-center rounded-full text-neutral-500 dark:text-neutral-400 dark:text-neutral-400 transition hover:bg-neutral-100 dark:bg-neutral-800 dark:bg-neutral-800 hover:text-neutral-900 dark:text-neutral-100 dark:text-neutral-100"
+              className="inline-flex h-10 w-10 items-center justify-center rounded-full text-neutral-500 dark:text-neutral-400 transition hover:bg-neutral-100 dark:hover:bg-neutral-800 hover:text-neutral-900 dark:text-neutral-100"
             >
               <ArrowLeft className="h-5 w-5" />
             </button>
-            <h2 className="text-2xl font-semibold text-neutral-950 dark:text-white dark:text-white">Set PIN</h2>
+            <h2 className="text-2xl font-semibold text-neutral-950 dark:text-white">Set PIN</h2>
           </div>
-          <div className="rounded-full bg-neutral-100 dark:bg-neutral-800 dark:bg-neutral-800 px-3 py-1 text-xs font-bold text-neutral-600 dark:text-neutral-400 dark:text-neutral-400">
+          <div className="rounded-full bg-neutral-100 dark:bg-neutral-800 px-3 py-1 text-xs font-bold text-neutral-600 dark:text-neutral-400">
             {pinSetupStep}/2
           </div>
         </div>
@@ -1015,7 +1182,7 @@ function App() {
           </div>
 
           <div>
-            <label htmlFor="setup-pin" className="text-sm font-medium text-neutral-700 dark:text-neutral-300 dark:text-neutral-300">
+            <label htmlFor="setup-pin" className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
               Enter {isStep1 ? "Wallet" : "Mnemonic"} PIN
             </label>
             <input
@@ -1023,7 +1190,7 @@ function App() {
               type="password"
               inputMode="numeric"
               maxLength={PIN_LENGTH}
-              className="mt-2 w-full rounded-[1.75rem] border border-neutral-200 dark:border-neutral-800 dark:border-neutral-800 bg-white dark:bg-neutral-950 dark:bg-neutral-950 px-4 py-4 text-center text-2xl tracking-[0.8em] text-neutral-950 dark:text-white dark:text-white focus:border-neutral-400 focus:outline-none"
+              className="mt-2 w-full rounded-[1.75rem] border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 px-4 py-4 text-center text-2xl tracking-[0.8em] text-neutral-950 dark:text-white focus:border-neutral-400 focus:outline-none"
               placeholder="******"
               value={isStep1 ? setupPin : mnemonicPin}
               onChange={(event) => {
@@ -1034,7 +1201,7 @@ function App() {
             />
           </div>
           <div>
-            <label htmlFor="setup-pin-confirm" className="text-sm font-medium text-neutral-700 dark:text-neutral-300 dark:text-neutral-300">
+            <label htmlFor="setup-pin-confirm" className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
               Re-enter {isStep1 ? "Wallet" : "Mnemonic"} PIN
             </label>
             <input
@@ -1042,7 +1209,7 @@ function App() {
               type="password"
               inputMode="numeric"
               maxLength={PIN_LENGTH}
-              className="mt-2 w-full rounded-[1.75rem] border border-neutral-200 dark:border-neutral-800 dark:border-neutral-800 bg-white dark:bg-neutral-950 dark:bg-neutral-950 px-4 py-4 text-center text-2xl tracking-[0.8em] text-neutral-950 dark:text-white dark:text-white focus:border-neutral-400 focus:outline-none"
+              className="mt-2 w-full rounded-[1.75rem] border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 px-4 py-4 text-center text-2xl tracking-[0.8em] text-neutral-950 dark:text-white focus:border-neutral-400 focus:outline-none"
               placeholder="******"
               value={isStep1 ? setupPinConfirm : mnemonicPinConfirm}
               onChange={(event) => {
@@ -1071,19 +1238,19 @@ function App() {
   function renderUnlock() {
     return (
       <div className="flex flex-1 flex-col justify-center px-6 py-12 text-center">
-        <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-neutral-100 dark:bg-neutral-800 dark:bg-neutral-800 text-neutral-400">
+        <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-neutral-100 dark:bg-neutral-800 text-neutral-400">
           <Lock className="h-10 w-10" />
         </div>
         <div className="mt-8 space-y-2">
-          <h1 className="text-2xl font-semibold text-neutral-950 dark:text-white dark:text-white">Wallet Locked</h1>
-          <p className="text-sm text-neutral-500 dark:text-neutral-400 dark:text-neutral-400">Enter your PIN to unlock.</p>
+          <h1 className="text-2xl font-semibold text-neutral-950 dark:text-white">Wallet Locked</h1>
+          <p className="text-sm text-neutral-500 dark:text-neutral-400">Enter your PIN to unlock.</p>
         </div>
         <div className="mt-8 space-y-4">
           <input
             type="password"
             inputMode="numeric"
             maxLength={PIN_LENGTH}
-            className="w-full rounded-[1.75rem] border border-neutral-200 dark:border-neutral-800 dark:border-neutral-800 bg-white dark:bg-neutral-950 dark:bg-neutral-950 px-4 py-4 text-center text-2xl tracking-[0.8em] text-neutral-950 dark:text-white dark:text-white focus:border-neutral-400 focus:outline-none"
+            className="w-full rounded-[1.75rem] border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 px-4 py-4 text-center text-2xl tracking-[0.8em] text-neutral-950 dark:text-white focus:border-neutral-400 focus:outline-none"
             placeholder="******"
             value={pin}
             onChange={(event) => setPin(normalizePinInput(event.target.value))}
@@ -1100,6 +1267,7 @@ function App() {
   }
 
   function renderReadyHeader() {
+    const logoSrc = theme === "dark" ? plainLightLogo : plainDarkLogo;
     return (
       <header className="relative border-b border-neutral-200 px-5 py-4 dark:border-neutral-800">
         <div className="flex items-center justify-between">
@@ -1110,32 +1278,38 @@ function App() {
           >
             <Menu className="h-6 w-6" />
           </button>
-          <div className="text-xl font-semibold tracking-tight text-neutral-950 dark:text-white">Zen Wallet</div>
+          <div className="flex items-center gap-2">
+            <img src={logoSrc} alt="Zen Logo" className="h-6 w-auto object-contain" />
+            <div className="text-xl font-semibold tracking-tight text-neutral-950 dark:text-white">Zen Wallet</div>
+          </div>
           <div className="w-10" />
         </div>
 
         {isMenuOpen && (
-          <div className="absolute left-5 top-[4.5rem] z-10 w-36 rounded-2xl border border-neutral-200 bg-white p-2 shadow-lg dark:border-neutral-800 dark:bg-neutral-900">
-            <button
-              onClick={toggleTheme}
-              className="w-full rounded-xl px-3 py-2 text-left text-sm font-medium text-neutral-700 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800"
-            >
-              Theme: {theme === "light" ? "Light" : "Dark"}
-            </button>
-            <button
-              onClick={() => {
-                setCurrentPin("");
-                setNextPin("");
-                setNextPinConfirm("");
-                setErrorMessage("");
-                setIsMenuOpen(false);
-                setView("pin-change");
-              }}
-              className="w-full rounded-xl px-3 py-2 text-left text-sm font-medium text-neutral-700 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800"
-            >
-              PIN
-            </button>
-          </div>
+          <>
+            <div className="fixed inset-0 z-10" onClick={() => setIsMenuOpen(false)} />
+            <div className="absolute left-5 top-[4.5rem] z-20 w-36 rounded-2xl border border-neutral-200 bg-white p-2 shadow-lg dark:border-neutral-800 dark:bg-neutral-900">
+              <button
+                onClick={toggleTheme}
+                className="w-full rounded-xl px-3 py-2 text-left text-sm font-medium text-neutral-700 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800"
+              >
+                Theme: {theme === "light" ? "Light" : "Dark"}
+              </button>
+              <button
+                onClick={() => {
+                  setCurrentPin("");
+                  setNextPin("");
+                  setNextPinConfirm("");
+                  setErrorMessage("");
+                  setIsMenuOpen(false);
+                  setView("pin-change");
+                }}
+                className="w-full rounded-xl px-3 py-2 text-left text-sm font-medium text-neutral-700 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800"
+              >
+                PIN
+              </button>
+            </div>
+          </>
         )}
       </header>
     );
@@ -1145,11 +1319,11 @@ function App() {
     return (
       <div className="flex flex-1 flex-col justify-between px-6 pb-8 pt-10">
         <div className="flex flex-1 flex-col items-center justify-center text-center">
-          <div className="flex items-end gap-3 text-neutral-950 dark:text-white dark:text-white dark:text-white">
+          <div className="flex items-end gap-3 text-neutral-950 dark:text-white">
             <span className="text-6xl font-semibold leading-none tracking-tight">{formatZen(balance)}</span>
             <span className="pb-2 text-3xl font-medium">Zen</span>
           </div>
-          <div className="mt-4 inline-flex items-center gap-2 rounded-full bg-neutral-100 dark:bg-neutral-800 dark:bg-neutral-800 px-4 py-2 text-sm font-medium text-neutral-600 dark:text-neutral-400 dark:text-neutral-400 dark:bg-neutral-800 dark:text-neutral-400">
+          <div className="mt-4 inline-flex items-center gap-2 rounded-full bg-neutral-100 dark:bg-neutral-800 px-4 py-2 text-sm font-medium text-neutral-600 dark:text-neutral-400">
             <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
             Wallet Balance
           </div>
@@ -1157,13 +1331,13 @@ function App() {
         <div className="grid grid-cols-2 gap-4">
           <button
             onClick={() => resetReadyNavigation("receive")}
-            className="rounded-[1.75rem] bg-neutral-100 dark:bg-neutral-800 dark:bg-neutral-800 px-5 py-4 text-lg font-medium text-neutral-950 dark:text-white dark:text-white transition hover:bg-neutral-200 dark:bg-neutral-800 dark:text-white dark:hover:bg-neutral-700"
+            className="rounded-[1.75rem] bg-neutral-100 dark:bg-neutral-800 px-5 py-4 text-lg font-medium text-neutral-950 dark:text-white transition hover:bg-neutral-200 dark:hover:bg-neutral-700"
           >
             Receive
           </button>
           <button
             onClick={() => resetReadyNavigation("send")}
-            className="rounded-[1.75rem] bg-neutral-950 px-5 py-4 text-lg font-medium text-white transition hover:bg-neutral-800 dark:bg-white dark:bg-neutral-950 dark:bg-neutral-950 dark:text-neutral-950 dark:text-black dark:text-black dark:hover:bg-neutral-100 dark:bg-neutral-800 dark:bg-neutral-800"
+            className="rounded-[1.75rem] bg-neutral-950 px-5 py-4 text-lg font-medium text-white transition hover:bg-neutral-800 dark:bg-white dark:text-black dark:hover:bg-neutral-200"
           >
             Send
           </button>
@@ -1177,54 +1351,63 @@ function App() {
       <div className="relative flex flex-1 flex-col px-6 pb-24 pt-6">
         <div className="space-y-4">
           {contacts.length === 0 ? (
-            <div className="rounded-[2rem] border border-neutral-200 dark:border-neutral-800 dark:border-neutral-800 bg-white dark:bg-neutral-950 dark:bg-neutral-950 px-5 py-6 text-sm text-neutral-500 dark:text-neutral-400 dark:text-neutral-400 shadow-sm text-center dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-400">
+            <div className="rounded-[2rem] border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 px-5 py-6 text-sm text-neutral-500 dark:text-neutral-400 shadow-sm text-center">
               No contacts yet.
             </div>
           ) : (
-            contacts.map((contact) => (
-              <div
-                key={contact.address}
-                className="group relative rounded-[2rem] border border-neutral-200 dark:border-neutral-800 dark:border-neutral-800 bg-white dark:bg-neutral-950 dark:bg-neutral-950 p-2 shadow-sm transition hover:border-neutral-300 dark:border-neutral-800 dark:bg-neutral-900 dark:hover:border-neutral-700"
-              >
-                <div className="flex items-center gap-3 p-3">
-                  <div className="inline-flex h-12 w-12 items-center justify-center rounded-full bg-blue-50 text-blue-600 dark:bg-blue-900/20 dark:text-blue-400">
-                    <Users className="h-6 w-6" />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="truncate text-base font-semibold text-neutral-950 dark:text-white dark:text-white dark:text-white">{contact.name}</div>
-                    <div className="truncate text-xs text-neutral-500 dark:text-neutral-400 dark:text-neutral-400 dark:text-neutral-400">{truncateAddress(contact.address)}</div>
-                  </div>
-                  <div className="flex gap-1 opacity-0 transition group-hover:opacity-100">
-                    <button
-                      onClick={() => openEditContact(contact)}
-                      className="inline-flex h-9 w-9 items-center justify-center rounded-full text-neutral-400 transition hover:bg-neutral-100 dark:bg-neutral-800 dark:bg-neutral-800 hover:text-neutral-950 dark:text-white dark:text-white dark:hover:bg-neutral-800 dark:hover:text-white"
-                      title="Edit"
-                    >
-                      <Users className="h-4 w-4" />
-                    </button>
-                    <button
-                      onClick={() => deleteContact(contact)}
-                      className="inline-flex h-9 w-9 items-center justify-center rounded-full text-neutral-400 transition hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-900/20 dark:hover:text-red-400"
-                      title="Delete"
-                    >
-                      <PlusCircle className="h-4 w-4 rotate-45" />
-                    </button>
-                  </div>
-                </div>
-                <button
-                  onClick={() => openSendForContact(contact)}
-                  className="flex w-full items-center justify-center gap-2 rounded-[1.5rem] bg-neutral-50 dark:bg-neutral-900 dark:bg-neutral-900 py-3 text-sm font-semibold text-neutral-950 dark:text-white dark:text-white transition hover:bg-neutral-100 dark:bg-neutral-800 dark:bg-neutral-800 dark:bg-neutral-800 dark:text-white dark:hover:bg-neutral-700"
+            contacts.map((contact) => {
+              const isExpanded = activeContactKey === contact.address;
+              return (
+                <div
+                  key={contact.address}
+                  className={`group relative rounded-[2rem] border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-2 shadow-sm transition-all duration-200 ${
+                    isExpanded ? "border-neutral-400 dark:border-neutral-600" : "hover:border-neutral-300 dark:hover:border-neutral-700"
+                  }`}
                 >
-                  Send Zen
-                </button>
-              </div>
-            ))
+                  <button
+                    onClick={() => setActiveContactKey(isExpanded ? "" : contact.address)}
+                    className="flex w-full items-center gap-3 p-3 text-left"
+                  >
+                    <div className="inline-flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-full bg-blue-50 text-blue-600 dark:bg-blue-900/20 dark:text-blue-400">
+                      <Users className="h-6 w-6" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="truncate text-base font-semibold text-neutral-950 dark:text-white">{contact.name}</div>
+                      <div className="truncate text-xs text-neutral-500 dark:text-neutral-400">{truncateAddress(contact.address)}</div>
+                    </div>
+                  </button>
+
+                  {isExpanded && (
+                    <div className="mt-1 flex gap-2 p-2 pt-0 animate-in fade-in slide-in-from-top-2 duration-200">
+                      <button
+                        onClick={() => openSendForContact(contact)}
+                        className="flex-1 rounded-[1.25rem] bg-neutral-950 dark:bg-white py-3 text-sm font-semibold text-white dark:text-black transition hover:bg-neutral-800 dark:hover:bg-neutral-200"
+                      >
+                        Send
+                      </button>
+                      <button
+                        onClick={() => openEditContact(contact)}
+                        className="flex-1 rounded-[1.25rem] bg-neutral-100 dark:bg-neutral-800 py-3 text-sm font-semibold text-neutral-950 dark:text-white transition hover:bg-neutral-200 dark:hover:bg-neutral-700"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        onClick={() => setDeletingContact(contact)}
+                        className="flex-1 rounded-[1.25rem] bg-red-50 dark:bg-red-900/20 py-3 text-sm font-semibold text-red-600 dark:text-red-400 transition hover:bg-red-100 dark:hover:bg-red-900/40"
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })
           )}
         </div>
 
         <button
           onClick={openAddContact}
-          className="absolute bottom-8 right-6 inline-flex h-14 w-14 items-center justify-center rounded-full bg-neutral-950 text-white shadow-lg transition hover:bg-neutral-800 dark:bg-white dark:bg-neutral-950 dark:bg-neutral-950 dark:text-neutral-950 dark:text-dark dark:text-dark dark:hover:bg-neutral-100 dark:bg-neutral-800 dark:bg-neutral-800"
+          className="absolute bottom-8 right-6 inline-flex h-14 w-14 items-center justify-center rounded-full bg-neutral-950 text-white shadow-lg transition hover:bg-neutral-800 dark:bg-white dark:text-black dark:hover:bg-neutral-200"
           aria-label="Add contact"
         >
           <PlusCircle className="h-6 w-6" />
@@ -1233,80 +1416,116 @@ function App() {
     );
   }
 
+  function renderDeleteConfirmation() {
+    if (!deletingContact) return null;
+
+    return (
+      <div className="absolute inset-0 z-[60] flex items-center justify-center bg-black/60 px-6">
+        <div className="w-full max-w-[320px] rounded-[2rem] bg-white dark:bg-neutral-900 p-6 shadow-2xl animate-in zoom-in-95 duration-200">
+          <h2 className="text-xl font-bold text-neutral-950 dark:text-white text-center">Delete this Contact?</h2>
+          <p className="mt-3 text-sm text-neutral-500 dark:text-neutral-400 text-center">
+            Are you sure you want to delete <span className="font-semibold text-neutral-900 dark:text-neutral-200">{deletingContact.name}</span>?
+          </p>
+          <div className="mt-8 grid grid-cols-2 gap-3">
+            <button
+              onClick={() => setDeletingContact(null)}
+              className="rounded-[1.25rem] bg-neutral-100 dark:bg-neutral-800 py-4 text-sm font-bold text-neutral-950 dark:text-white transition active:scale-95"
+            >
+              Cancel
+            </button>
+            <button
+              onClick={() => {
+                deleteContact(deletingContact);
+                setDeletingContact(null);
+              }}
+              className="rounded-[1.25rem] bg-red-600 py-4 text-sm font-bold text-white transition active:scale-95 shadow-lg shadow-red-600/20"
+            >
+              Delete
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   function renderContactModal() {
     return (
-      <div className="absolute inset-0 z-50 flex items-end bg-black/40">
-        <div className="w-full rounded-t-[2.5rem] border border-neutral-200 dark:border-neutral-800 dark:border-neutral-800 bg-white dark:bg-neutral-950 dark:bg-neutral-950 p-6 shadow-2xl animate-in slide-in-from-bottom duration-300">
-          <div className="flex items-center justify-between">
-            <h2 className="text-xl font-bold text-neutral-950 dark:text-white dark:text-white">
-              {contactModalMode === "edit" ? "Edit Contact" : "Add Contact"}
-            </h2>
-            {!isAddressEditable && contactModalMode === "add" && (
-              <span className="rounded-full bg-blue-50 px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-blue-600">
-                From History
-              </span>
+      <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-[1px] px-6">
+        <div className="absolute inset-0" onClick={closeAddContact} />
+
+        <div className="relative w-full max-w-[340px] rounded-[2.5rem] bg-white dark:bg-neutral-900 shadow-2xl animate-in zoom-in-95 duration-200 flex flex-col overflow-hidden">
+          <div className="px-6 pt-8">
+            <div className="flex items-center justify-between">
+              <h2 className="text-xl font-bold tracking-tight text-neutral-950 dark:text-white">
+                {contactModalMode === "edit" ? "Edit Contact" : "New Contact"}
+              </h2>
+              {!isAddressEditable && contactModalMode === "add" && (
+                <span className="rounded-full bg-blue-50 dark:bg-blue-900/20 px-2 py-0.5 text-[9px] font-black uppercase tracking-wider text-blue-600 dark:text-blue-400">
+                  History
+                </span>
+              )}
+            </div>
+
+            <div className="mt-6 space-y-5">
+              <div>
+                <label htmlFor="contact-name" className="text-[10px] font-bold uppercase tracking-widest text-neutral-400 dark:text-neutral-500 ml-1">
+                  Name
+                </label>
+                <input
+                  id="contact-name"
+                  type="text"
+                  autoFocus
+                  placeholder="Enter name"
+                  className="mt-1.5 w-full bg-neutral-50 dark:bg-neutral-800 border-2 border-transparent focus:border-neutral-950 dark:focus:border-white rounded-2xl px-4 py-3 text-base font-semibold text-neutral-950 dark:text-white placeholder:text-neutral-300 dark:placeholder:text-neutral-600 focus:outline-none transition-all"
+                  value={contactName}
+                  onChange={(event) => setContactName(event.target.value)}
+                />
+              </div>
+
+              <div>
+                <label htmlFor="contact-address" className="text-[10px] font-bold uppercase tracking-widest text-neutral-400 dark:text-neutral-500 ml-1">
+                  Address
+                </label>
+                {isAddressEditable ? (
+                  <input
+                    id="contact-address"
+                    type="text"
+                    placeholder="Paste address"
+                    className="mt-1.5 w-full bg-neutral-50 dark:bg-neutral-800 border-2 border-transparent focus:border-neutral-950 dark:focus:border-white rounded-2xl px-4 py-3 text-base font-semibold text-neutral-950 dark:text-white placeholder:text-neutral-300 dark:placeholder:text-neutral-600 focus:outline-none transition-all"
+                    value={contactAddress}
+                    onChange={(event) => setContactAddress(event.target.value)}
+                  />
+                ) : (
+                  <div className="mt-1.5 flex items-center gap-3 bg-neutral-100 dark:bg-neutral-800/50 rounded-2xl px-4 py-3">
+                    <p className="flex-1 truncate font-mono text-xs text-neutral-500 dark:text-neutral-400">
+                      {contactAddress}
+                    </p>
+                    <Lock className="h-4 w-4 text-neutral-400 dark:text-neutral-600" />
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {contactError && (
+              <div className="mt-4 rounded-xl bg-red-50 dark:bg-red-900/20 p-3 flex items-center gap-2">
+                <p className="text-xs font-bold text-red-600 dark:text-red-400">{contactError}</p>
+              </div>
             )}
           </div>
 
-          <div className="mt-6 space-y-5">
-            <div>
-              <label htmlFor="contact-name" className="text-sm font-semibold text-neutral-700 dark:text-neutral-300 dark:text-neutral-300">
-                Display Name
-              </label>
-              <input
-                id="contact-name"
-                type="text"
-                autoFocus
-                placeholder="How do you want to call them?"
-                className="mt-2 w-full rounded-[1.5rem] border border-neutral-200 dark:border-neutral-800 dark:border-neutral-800 bg-white dark:bg-neutral-950 dark:bg-neutral-950 px-4 py-4 text-base text-neutral-950 dark:text-white dark:text-white placeholder:text-neutral-400 focus:border-neutral-950 focus:ring-1 focus:ring-neutral-950 focus:outline-none"
-                value={contactName}
-                onChange={(event) => setContactName(event.target.value)}
-              />
-            </div>
-
-            <div>
-              <label htmlFor="contact-address" className="text-sm font-semibold text-neutral-700 dark:text-neutral-300 dark:text-neutral-300">
-                Wallet Address
-              </label>
-              {isAddressEditable ? (
-                <input
-                  id="contact-address"
-                  type="text"
-                  placeholder="Paste address here"
-                  className="mt-2 w-full rounded-[1.5rem] border border-neutral-200 dark:border-neutral-800 dark:border-neutral-800 bg-white dark:bg-neutral-950 dark:bg-neutral-950 px-4 py-4 text-base text-neutral-950 dark:text-white dark:text-white placeholder:text-neutral-400 focus:border-neutral-950 focus:ring-1 focus:ring-neutral-950 focus:outline-none"
-                  value={contactAddress}
-                  onChange={(event) => setContactAddress(event.target.value)}
-                />
-              ) : (
-                <div className="mt-2 flex items-center gap-3 rounded-[1.5rem] bg-neutral-100 dark:bg-neutral-800 dark:bg-neutral-800 px-4 py-4">
-                  <span className="flex-1 truncate font-mono text-sm text-neutral-500 dark:text-neutral-400 dark:text-neutral-400">
-                    {contactAddress}
-                  </span>
-                  <Lock className="h-4 w-4 text-neutral-400" />
-                </div>
-              )}
-            </div>
-          </div>
-
-          {contactError && (
-            <div className="mt-4 rounded-2xl bg-red-50 px-4 py-3 text-sm font-medium text-red-600">
-              {contactError}
-            </div>
-          )}
-
-          <div className="mt-8 grid grid-cols-2 gap-4">
+          <div className="mt-8 grid grid-cols-2 gap-2 p-4 pt-0">
             <button
               onClick={closeAddContact}
-              className="rounded-[1.75rem] border border-neutral-200 dark:border-neutral-800 dark:border-neutral-800 bg-white dark:bg-neutral-950 dark:bg-neutral-950 py-4 text-base font-bold text-neutral-950 dark:text-white dark:text-white transition hover:bg-neutral-50 dark:bg-neutral-900 dark:bg-neutral-900 active:scale-95"
+              className="rounded-2xl bg-neutral-100 dark:bg-neutral-800 py-3.5 text-sm font-bold text-neutral-950 dark:text-white transition active:scale-95"
             >
               Cancel
             </button>
             <button
               onClick={handleSaveContact}
               disabled={!contactName.trim() || !contactAddress.trim()}
-              className="rounded-[1.75rem] bg-neutral-950 py-4 text-base font-bold text-white transition hover:bg-neutral-800 disabled:bg-neutral-200 disabled:text-neutral-400 active:scale-95"
+              className="rounded-2xl bg-neutral-950 dark:bg-white text-white dark:text-black py-3.5 text-sm font-bold transition active:scale-95 disabled:opacity-20"
             >
-              {contactModalMode === "edit" ? "Update" : "Save Contact"}
+              {contactModalMode === "edit" ? "Update" : "Save"}
             </button>
           </div>
         </div>
@@ -1319,49 +1538,80 @@ function App() {
       <div className="flex flex-1 flex-col px-6 pb-8 pt-6">
         <button
           onClick={() => resetReadyNavigation("home")}
-          className="inline-flex w-fit items-center gap-2 rounded-full px-1 py-1 text-sm font-medium text-neutral-600 dark:text-neutral-400 dark:text-neutral-400 transition hover:text-neutral-950 dark:text-white dark:text-white"
+          className="inline-flex w-fit items-center gap-2 rounded-full px-1 py-1 text-sm font-medium text-neutral-600 dark:text-neutral-400 transition hover:text-neutral-950 dark:text-white"
         >
           <ArrowLeft className="h-4 w-4" />
           Back
         </button>
-        <div className="mt-5 rounded-[2rem] border border-neutral-200 dark:border-neutral-800 dark:border-neutral-800 bg-white dark:bg-neutral-950 dark:bg-neutral-950 p-5 shadow-sm">
-          <h2 className="text-xl font-semibold text-neutral-950 dark:text-white dark:text-white">Receive Zen</h2>
-          <div className="mt-5 flex justify-center rounded-[1.75rem] bg-neutral-50 dark:bg-neutral-900 dark:bg-neutral-900 p-5">
-            <QRCodeCanvas value={receiveQrValue} size={208} />
-          </div>
-          <div className="mt-5">
-            <label className="text-sm font-medium text-neutral-700 dark:text-neutral-300 dark:text-neutral-300">Wallet address</label>
-            <div className="mt-2 rounded-[1.5rem] bg-neutral-50 dark:bg-neutral-900 dark:bg-neutral-900 px-4 py-4 font-mono text-sm text-neutral-700 dark:text-neutral-300 dark:text-neutral-300">
-              {address}
+        <div className="mt-5 rounded-[2rem] border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 p-5 shadow-sm">
+          <h2 className="text-xl font-semibold text-neutral-950 dark:text-white">Receive Zen</h2>
+
+          <div className="mt-6 flex flex-col items-center">
+            <div className="relative p-4 bg-white rounded-3xl shadow-xl shadow-black/5 dark:shadow-none border border-neutral-100 dark:border-neutral-800">
+              <QRCodeCanvas
+                value={receiveQrValue}
+                size={220}
+                level="H"
+                includeMargin={false}
+                className="rounded-lg"
+              />
+            </div>
+            <div className="mt-4 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest text-neutral-400 dark:text-neutral-500">
+              <div className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+              Scan to Pay
             </div>
           </div>
-          <div className="mt-4">
-            <label htmlFor="receive-amount" className="text-sm font-medium text-neutral-700 dark:text-neutral-300 dark:text-neutral-300">
-              Requested amount (optional)
+
+          <div className="mt-8">
+            <label className="text-[10px] font-bold uppercase tracking-widest text-neutral-400 dark:text-neutral-500 ml-1">
+              Your Wallet Address
             </label>
-            <input
-              id="receive-amount"
-              type="text"
-              inputMode="decimal"
-              placeholder="100"
-              className="mt-2 w-full rounded-[1.5rem] border border-neutral-200 dark:border-neutral-800 dark:border-neutral-800 bg-white dark:bg-neutral-950 dark:bg-neutral-950 px-4 py-4 text-base text-neutral-950 dark:text-white dark:text-white focus:border-neutral-400 focus:outline-none"
-              value={receiveAmountZen}
-              onChange={(event) => handleReceiveAmountChange(event.target.value)}
-            />
-          </div>
-          <button
-            onClick={handleCopyAddress}
-            className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-[1.5rem] border border-neutral-200 dark:border-neutral-800 dark:border-neutral-800 bg-white dark:bg-neutral-950 dark:bg-neutral-950 px-4 py-4 text-base font-medium text-neutral-950 dark:text-white dark:text-white transition hover:bg-neutral-50 dark:bg-neutral-900 dark:bg-neutral-900"
-          >
-            <Copy className="h-4 w-4" />
-            Copy address
-          </button>
-          {copyFeedback && (
-            <div className="mt-3 inline-flex items-center gap-2 text-sm font-medium text-emerald-600">
-              <Check className="h-4 w-4" />
-              {copyFeedback}
+            <div className="mt-2 group relative">
+              <div className="absolute inset-0 bg-neutral-50 dark:bg-neutral-900 rounded-2xl blur-sm transition-opacity opacity-0 group-hover:opacity-100" />
+              <div className="relative rounded-2xl bg-neutral-50 dark:bg-neutral-900 px-4 py-4 font-mono text-[11px] text-center break-all text-neutral-700 dark:text-neutral-300 leading-relaxed border border-transparent dark:border-neutral-800">
+                {address}
+              </div>
             </div>
-          )}
+          </div>
+
+          <div className="mt-6">
+            <label htmlFor="receive-amount" className="text-[10px] font-bold uppercase tracking-widest text-neutral-400 dark:text-neutral-500 ml-1">
+              Request Amount (Optional)
+            </label>
+            <div className="relative mt-2">
+              <input
+                id="receive-amount"
+                type="text"
+                inputMode="decimal"
+                placeholder="0.00"
+                className="w-full rounded-2xl border-2 border-neutral-100 dark:border-neutral-800 bg-white dark:bg-neutral-950 px-4 py-4 text-base font-bold text-neutral-950 dark:text-white focus:border-neutral-950 dark:focus:border-white focus:outline-none transition-all pr-14"
+                value={receiveAmountZen}
+                onChange={(event) => handleReceiveAmountChange(event.target.value)}
+              />
+              <div className="absolute right-4 top-1/2 -translate-y-1/2 font-bold text-neutral-300 dark:text-neutral-600">
+                ZEN
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-8 flex flex-col gap-3">
+            <button
+              onClick={handleCopyAddress}
+              className="flex w-full items-center justify-center gap-3 rounded-2xl bg-neutral-950 dark:bg-white px-5 py-4 text-sm font-bold text-white dark:text-black transition active:scale-95 shadow-lg shadow-black/10"
+            >
+              {copyFeedback === "Address copied" ? (
+                <>
+                  <Check className="h-4 w-4" />
+                  Copied to Clipboard
+                </>
+              ) : (
+                <>
+                  <Copy className="h-4 w-4" />
+                  Copy Address
+                </>
+              )}
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -1384,18 +1634,18 @@ function App() {
     return (
       <div className="flex flex-1 flex-col overflow-hidden px-6 pb-4 pt-6">
         <div>
-          <h2 className="text-xl font-semibold text-neutral-950 dark:text-white dark:text-white dark:text-white">History</h2>
+          <h2 className="text-xl font-semibold text-neutral-950 dark:text-white">History</h2>
           <input
             type="text"
             placeholder="Search by address, contact, or direction"
-            className="mt-4 w-full rounded-[1.5rem] border border-neutral-200 dark:border-neutral-800 dark:border-neutral-800 bg-white dark:bg-neutral-950 dark:bg-neutral-950 px-4 py-4 text-base text-neutral-950 dark:text-white dark:text-white focus:border-neutral-400 focus:outline-none dark:border-neutral-800 dark:bg-neutral-900 dark:text-white dark:focus:border-neutral-700"
+            className="mt-4 w-full rounded-[1.5rem] border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 px-4 py-4 text-base text-neutral-950 dark:text-white focus:border-neutral-400 focus:outline-none"
             value={historySearch}
             onChange={(event) => setHistorySearch(event.target.value)}
           />
         </div>
         <div className="mt-4 flex-1 space-y-3 overflow-y-auto pr-1">
           {filteredHistory.length === 0 ? (
-            <div className="rounded-[2rem] border border-neutral-200 dark:border-neutral-800 dark:border-neutral-800 bg-white dark:bg-neutral-950 dark:bg-neutral-950 px-5 py-6 text-sm text-neutral-500 dark:text-neutral-400 dark:text-neutral-400 shadow-sm">
+            <div className="rounded-[2rem] border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 px-5 py-6 text-sm text-neutral-500 dark:text-neutral-400 shadow-sm">
               No transactions found
             </div>
           ) : (
@@ -1407,7 +1657,7 @@ function App() {
               return (
                 <div
                   key={`${entry.direction}-${entry.txId}`}
-                  className="rounded-[2rem] border border-neutral-200 dark:border-neutral-800 dark:border-neutral-800 bg-white dark:bg-neutral-950 dark:bg-neutral-950 px-5 py-4 shadow-sm"
+                  className="rounded-[2rem] border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 px-5 py-4 shadow-sm"
                 >
                   <div className="flex items-start justify-between gap-4">
                     <div className="flex min-w-0 items-start gap-3">
@@ -1426,15 +1676,15 @@ function App() {
                         </button>
                       )}
                       <div className="min-w-0">
-                        <div className="truncate text-sm font-medium text-neutral-950 dark:text-white dark:text-white">
+                        <div className="truncate text-sm font-medium text-neutral-950 dark:text-white">
                           {contactName ?? truncateAddress(entry.relatedAddress)}
                         </div>
                         {contactName && (
-                          <div className="mt-1 font-mono text-xs text-neutral-500 dark:text-neutral-400 dark:text-neutral-400">
+                          <div className="mt-1 font-mono text-xs text-neutral-500 dark:text-neutral-400">
                             {truncateAddress(entry.relatedAddress)}
                           </div>
                         )}
-                        <div className="mt-2 text-xs text-neutral-500 dark:text-neutral-400 dark:text-neutral-400">{formatHistoryTimestamp(entry.timestamp)}</div>
+                        <div className="mt-2 text-xs text-neutral-500 dark:text-neutral-400">{formatHistoryTimestamp(entry.timestamp)}</div>
                       </div>
                     </div>
                     <div className={`text-sm font-semibold ${directionIn ? "text-emerald-600" : "text-red-600"}`}>
@@ -1451,115 +1701,34 @@ function App() {
     );
   }
 
-  function renderPinChange() {
-    return (
-      <div className="flex flex-1 flex-col px-6 pb-8 pt-6">
-        <button
-          onClick={() => {
-            setCurrentPin("");
-            setNextPin("");
-            setNextPinConfirm("");
-            setErrorMessage("");
-            setView("home");
-            setActiveTab("home");
-          }}
-          className="inline-flex w-fit items-center gap-2 rounded-full px-1 py-1 text-sm font-medium text-neutral-600 dark:text-neutral-400 dark:text-neutral-400 transition hover:text-neutral-950 dark:text-white dark:text-white"
-        >
-          <ArrowLeft className="h-4 w-4" />
-          Back
-        </button>
-        <div className="mt-5 rounded-[2rem] border border-neutral-200 dark:border-neutral-800 dark:border-neutral-800 bg-white dark:bg-neutral-950 dark:bg-neutral-950 p-5 shadow-sm">
-          <h2 className="text-xl font-semibold text-neutral-950 dark:text-white dark:text-white">Change PIN</h2>
-          <div className="mt-5">
-            <label htmlFor="current-pin" className="text-sm font-medium text-neutral-700 dark:text-neutral-300 dark:text-neutral-300">
-              Current PIN
-            </label>
-            <input
-              id="current-pin"
-              type="password"
-              inputMode="numeric"
-              maxLength={PIN_LENGTH}
-              className="mt-2 w-full rounded-[1.5rem] border border-neutral-200 dark:border-neutral-800 dark:border-neutral-800 bg-white dark:bg-neutral-950 dark:bg-neutral-950 px-4 py-4 text-center text-2xl tracking-[0.8em] text-neutral-950 dark:text-white dark:text-white focus:border-neutral-400 focus:outline-none"
-              placeholder="******"
-              value={currentPin}
-              onChange={(event) => setCurrentPin(normalizePinInput(event.target.value))}
-            />
-          </div>
-          <div className="mt-4">
-            <label htmlFor="next-pin" className="text-sm font-medium text-neutral-700 dark:text-neutral-300 dark:text-neutral-300">
-              New PIN
-            </label>
-            <input
-              id="next-pin"
-              type="password"
-              inputMode="numeric"
-              maxLength={PIN_LENGTH}
-              className="mt-2 w-full rounded-[1.5rem] border border-neutral-200 dark:border-neutral-800 dark:border-neutral-800 bg-white dark:bg-neutral-950 dark:bg-neutral-950 px-4 py-4 text-center text-2xl tracking-[0.8em] text-neutral-950 dark:text-white dark:text-white focus:border-neutral-400 focus:outline-none"
-              placeholder="******"
-              value={nextPin}
-              onChange={(event) => setNextPin(normalizePinInput(event.target.value))}
-            />
-          </div>
-          <div className="mt-4">
-            <label htmlFor="next-pin-confirm" className="text-sm font-medium text-neutral-700 dark:text-neutral-300 dark:text-neutral-300">
-              Re-enter new PIN
-            </label>
-            <input
-              id="next-pin-confirm"
-              type="password"
-              inputMode="numeric"
-              maxLength={PIN_LENGTH}
-              className="mt-2 w-full rounded-[1.5rem] border border-neutral-200 dark:border-neutral-800 dark:border-neutral-800 bg-white dark:bg-neutral-950 dark:bg-neutral-950 px-4 py-4 text-center text-2xl tracking-[0.8em] text-neutral-950 dark:text-white dark:text-white focus:border-neutral-400 focus:outline-none"
-              placeholder="******"
-              value={nextPinConfirm}
-              onChange={(event) => setNextPinConfirm(normalizePinInput(event.target.value))}
-            />
-          </div>
-          {pinFeedback && (
-            <div className="mt-4 inline-flex items-center gap-2 text-sm font-medium text-emerald-600">
-              <Check className="h-4 w-4" />
-              {pinFeedback}
-            </div>
-          )}
-          <button
-            disabled={!isValidPin(currentPin) || !isValidPin(nextPin) || !isValidPin(nextPinConfirm)}
-            onClick={() => void handleChangePin()}
-            className="mt-6 w-full rounded-[1.75rem] bg-neutral-950 px-5 py-4 text-base font-semibold text-white transition hover:bg-neutral-800 disabled:bg-neutral-300"
-          >
-            Update PIN
-          </button>
-        </div>
-      </div>
-    );
-  }
-
   function renderSend() {
     return (
       <div className="flex flex-1 flex-col px-6 pb-8 pt-6">
         <button
           onClick={() => resetReadyNavigation("home")}
-          className="inline-flex w-fit items-center gap-2 rounded-full px-1 py-1 text-sm font-medium text-neutral-600 dark:text-neutral-400 dark:text-neutral-400 transition hover:text-neutral-950 dark:text-white dark:text-white"
+          className="inline-flex w-fit items-center gap-2 rounded-full px-1 py-1 text-sm font-medium text-neutral-600 dark:text-neutral-400 transition hover:text-neutral-950 dark:text-white"
         >
           <ArrowLeft className="h-4 w-4" />
           Back
         </button>
-        <div className="mt-5 rounded-[2rem] border border-neutral-200 dark:border-neutral-800 dark:border-neutral-800 bg-white dark:bg-neutral-950 dark:bg-neutral-950 p-5 shadow-sm">
-          <h2 className="text-xl font-semibold text-neutral-950 dark:text-white dark:text-white">Send Zen</h2>
+        <div className="mt-5 rounded-[2rem] border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 p-5 shadow-sm">
+          <h2 className="text-xl font-semibold text-neutral-950 dark:text-white">Send Zen</h2>
           <div className="mt-5">
-            <label htmlFor="send-recipient" className="text-sm font-medium text-neutral-700 dark:text-neutral-300 dark:text-neutral-300">
-              Address or request
+            <label htmlFor="send-recipient" className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
+              {selectedContact ? `Address: ${selectedContact.name}` : "Address"}
             </label>
             <input
               id="send-recipient"
               type="text"
-              placeholder="Address or zen:..."
-              className="mt-2 w-full rounded-[1.5rem] border border-neutral-200 dark:border-neutral-800 dark:border-neutral-800 bg-white dark:bg-neutral-950 dark:bg-neutral-950 px-4 py-4 text-base text-neutral-950 dark:text-white dark:text-white focus:border-neutral-400 focus:outline-none"
+              placeholder="xxxx....."
+              disabled={Boolean(selectedContact)}
+              className="mt-2 w-full rounded-[1.5rem] border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 px-4 py-4 text-base text-neutral-950 dark:text-white focus:border-neutral-400 focus:outline-none disabled:bg-neutral-100 dark:disabled:bg-neutral-900 disabled:text-neutral-500"
               value={recipientInput}
               onChange={(event) => handleRecipientChange(event.target.value)}
             />
           </div>
           <div className="mt-4">
-            <label htmlFor="send-amount" className="text-sm font-medium text-neutral-700 dark:text-neutral-300 dark:text-neutral-300">
+            <label htmlFor="send-amount" className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
               Amount (zen)
             </label>
             <input
@@ -1568,16 +1737,16 @@ function App() {
               inputMode="decimal"
               placeholder="0.0"
               disabled={qrAmountLocked}
-              className="mt-2 w-full rounded-[1.5rem] border border-neutral-200 dark:border-neutral-800 dark:border-neutral-800 bg-white dark:bg-neutral-950 dark:bg-neutral-950 px-4 py-4 text-base text-neutral-950 dark:text-white dark:text-white focus:border-neutral-400 focus:outline-none disabled:bg-neutral-100 dark:bg-neutral-800 dark:bg-neutral-800 disabled:text-neutral-500 dark:text-neutral-400 dark:text-neutral-400"
+              className="mt-2 w-full rounded-[1.5rem] border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 px-4 py-4 text-base text-neutral-950 dark:text-white focus:border-neutral-400 focus:outline-none disabled:bg-neutral-100 dark:bg-neutral-800 disabled:text-neutral-500"
               value={amountZen}
               onChange={(event) => setAmountZen(event.target.value)}
             />
-            {qrAmountLocked && <div className="mt-2 text-sm text-neutral-500 dark:text-neutral-400 dark:text-neutral-400">Amount set by request</div>}
+            {qrAmountLocked && <div className="mt-2 text-sm text-neutral-500 dark:text-neutral-400">Amount set by request</div>}
           </div>
           <button
             disabled={isSending}
             onClick={() => void send()}
-            className="mt-6 w-full rounded-[1.75rem] bg-neutral-950 px-5 py-4 text-base font-semibold text-white transition hover:bg-neutral-800 disabled:bg-neutral-300"
+            className="mt-6 w-full rounded-[1.75rem] bg-neutral-950 px-5 py-4 border border-neutral-100 text-base font-semibold text-white transition hover:bg-neutral-800 disabled:bg-neutral-300"
           >
             {isSending ? "Sending..." : "Send Transaction"}
           </button>
@@ -1595,7 +1764,7 @@ function App() {
     ];
 
     return (
-      <nav className="border-t border-neutral-200 dark:border-neutral-800 dark:border-neutral-800 px-3 py-3">
+      <nav className="border-t border-neutral-200 dark:border-neutral-800 px-3 py-3">
         <div className="grid grid-cols-4 gap-1">
           {tabs.map(({ id, label, icon: Icon }) => {
             const active = activeTab === id;
@@ -1625,7 +1794,7 @@ function App() {
                   }
                 }}
                 className={`flex flex-col items-center justify-center gap-1 rounded-2xl px-2 py-2 text-xs transition ${
-                  active ? "text-neutral-950 dark:text-white dark:text-white" : "text-slate-400 hover:text-neutral-700 dark:text-neutral-300 dark:text-neutral-300"
+                  active ? "text-neutral-950 dark:text-white" : "text-slate-400 hover:text-neutral-700 dark:text-neutral-300"
                 }`}
               >
                 <Icon className={`h-5 w-5 ${active ? "stroke-[2.2]" : ""}`} />
@@ -1639,29 +1808,49 @@ function App() {
   }
 
   return (
-    <div className="min-h-screen bg-[linear-gradient(180deg,#f8fafc_0%,#f1f5f9_100%)] px-4 py-0 dark:bg-[linear-gradient(180deg,#0f172a_0%,#020617_100%)] md:px-6 md:py-6">
-      <div className="mx-auto flex min-h-screen w-full max-w-[400px] flex-col overflow-hidden bg-white dark:bg-neutral-950 dark:bg-neutral-950 md:min-h-[820px] md:rounded-[2.75rem] md:border-[6px] md:border-neutral-950 md:shadow-[0_32px_90px_rgba(15,23,42,0.18)] dark:md:border-neutral-800">
+    <div className="h-screen w-screen bg-[linear-gradient(180deg,#f8fafc_0%,#f1f5f9_100%)] dark:bg-[linear-gradient(180deg,#0f172a_0%,#020617_100%)] md:p-6 overflow-hidden">
+      <div className="mx-auto flex h-full w-full md:max-w-[400px] flex-col overflow-hidden bg-white dark:bg-neutral-950 md:rounded-[2.75rem] md:border-[6px] md:border-neutral-950 md:shadow-[0_32px_90px_rgba(15,23,42,0.18)] dark:md:border-neutral-800">
         {readyView && renderReadyHeader()}
 
-        {errorMessage && (
-          <div className="mx-4 mt-4 rounded-[1.5rem] bg-red-50 px-4 py-3 text-sm text-red-600 dark:bg-red-900/20 dark:text-red-400">{errorMessage}</div>
-        )}
+        <main className="flex-1 flex flex-col overflow-hidden">
+          {errorMessage && (
+            <div className="mx-4 mt-4 rounded-[1.5rem] bg-red-50 px-4 py-3 text-sm text-red-600 dark:bg-red-900/20 dark:text-red-400 shadow-sm animate-in fade-in slide-in-from-top-2 duration-200">
+              {errorMessage}
+            </div>
+          )}
 
-        {view === "onboarding" && renderOnboarding()}
-        {view === "create-backup" && renderCreateBackup()}
-        {view === "import" && renderImport()}
-        {view === "pin-setup" && renderPinSetup()}
-        {view === "unlock" && renderUnlock()}
-        {view === "home" && renderHome()}
-        {view === "contacts" && renderContacts()}
-        {view === "history" && renderHistory()}
-        {view === "profile" && renderProfile()}
-        {view === "pin-change" && renderPinChange()}
-        {view === "receive" && renderReceive()}
-        {view === "send" && renderSend()}
+          {statusMessage && (
+            <div className="mx-4 mt-4 rounded-[1.5rem] bg-emerald-50 px-4 py-3 text-sm text-emerald-600 dark:bg-emerald-900/20 dark:text-emerald-400 shadow-sm animate-in fade-in slide-in-from-top-2 duration-200 flex items-center gap-2">
+               {statusMessage === "Connecting..." ? (
+                 <div className="h-3 w-3 rounded-full border-2 border-emerald-600 border-t-transparent animate-spin" />
+               ) : (
+                 <Check className="h-4 w-4" />
+               )}
+               {statusMessage}
+            </div>
+          )}
+
+          <div className="flex-1 flex flex-col overflow-y-auto">
+            {view === "onboarding" && renderOnboarding()}
+            {view === "create-backup" && renderCreateBackup()}
+            {view === "import" && renderImport()}
+            {view === "pin-setup" && renderPinSetup()}
+            {view === "unlock" && renderUnlock()}
+            {view === "home" && renderHome()}
+            {view === "contacts" && renderContacts()}
+            {view === "history" && renderHistory()}
+            {view === "profile" && renderProfile()}
+            {view === "pin-change" | "pin-change" === view && renderPinChange()}
+            {view === "receive" && renderReceive()}
+            {view === "send" && renderSend()}
+          </div>
+        </main>
 
         {readyView && renderBottomTabs()}
         {isAddContactOpen && renderContactModal()}
+        {deletingContact && renderDeleteConfirmation()}
+
+        {showSplash && <Splash theme={theme} onComplete={() => setShowSplash(false)} />}
       </div>
     </div>
   );

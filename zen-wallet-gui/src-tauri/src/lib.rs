@@ -88,7 +88,16 @@ async fn add_contact(address: String, state: tauri::State<'_, AppState>) -> Resu
 
 #[tauri::command]
 async fn set_window_protection(protected: bool, window: tauri::Window) -> Result<(), String> {
-    window.set_content_protected(protected).map_err(|e| e.to_string())
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        window.set_content_protected(protected).map_err(|e| e.to_string())
+    }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        let _ = protected;
+        let _ = window;
+        Ok(())
+    }
 }
 
 #[tauri::command]
@@ -98,13 +107,24 @@ async fn get_transaction_history(
     state.wallet.get_transaction_history().await
 }
 
+#[tauri::command]
+async fn update_node_address(address: String, state: tauri::State<'_, AppState>) -> Result<(), String> {
+    state.wallet.update_node_address(address).await
+}
+
+#[tauri::command]
+async fn get_node_address(state: tauri::State<'_, AppState>) -> Result<String, String> {
+    Ok(state.wallet.get_node_address().await)
+}
+
 // ---------------- RUN ----------------
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
-            let wallet = WalletService::new();
+            let base_path = app.path().app_data_dir().ok();
+            let wallet = WalletService::new(base_path);
             
             app.manage(AppState {
                 wallet: Arc::new(wallet),
@@ -126,7 +146,9 @@ pub fn run() {
             send_tx,
             add_contact,
             set_window_protection,
-            get_transaction_history
+            get_transaction_history,
+            update_node_address,
+            get_node_address
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

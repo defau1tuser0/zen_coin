@@ -2,9 +2,36 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Tauri + React + Typescript</title>
+    <title>Zen Wallet</title>
+    <script>
+      // Immediately set background color and theme to prevent flash
+      (function () {
+        try {
+          const theme = localStorage.getItem("zen-theme") || "light";
+          if (theme === "dark") {
+            document.documentElement.classList.add("dark");
+            document.body.style.backgroundColor = "#000000";
+          } else {
+            document.body.style.backgroundColor = "#ffffff";
+          }
+        } catch (e) {}
+      })();
+    </script>
+    <style>
+      body {
+        margin: 0;
+        overflow: hidden;
+        background-color: #ffffff; /* Fallback */
+      }
+      .dark body {
+        background-color: #000000;
+      }
+      #root {
+        height: 100vh;
+        width: 100vw;
+      }
+    </style>
   </head>
 
   <body>

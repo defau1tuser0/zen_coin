@@ -5,6 +5,8 @@ use tokio::net::TcpStream;
 use tokio::sync::RwLock;
 use std::sync::Arc;
 use tracing::{debug, info};
+use std::time::Duration;
+use tokio::time::timeout;
 
 use crate::crypto::{mnemonic_to_seed, PrivateKey};
 use crate::network::Message;
@@ -26,8 +28,8 @@ pub struct Wallet {
 }
 
 impl Wallet {
-    pub async fn load_or_create_profile(profile: &str, mnemonic: Option<String>) -> Result<Self> {
-        let actual_path = crate::wallet_config::WalletConfig::get_path_for_profile(profile)?;
+    pub async fn load_or_create_profile(profile: &str, mnemonic: Option<String>, base_path: Option<PathBuf>) -> Result<Self> {
+        let actual_path = crate::wallet_config::WalletConfig::get_path_for_profile(profile, base_path)?;
 
         let config = if actual_path.exists() {
             debug!("Loading existing profile '{}' from {:?}", profile, actual_path);
@@ -58,49 +60,48 @@ impl Wallet {
     }
 
     pub async fn fetch_utxos(&self) -> Result<()> {
-        let (seed, node_addr, receive_index, change_index) = {
+        let (seed, mut node_addr, receive_index, change_index) = {
             let config = self.config.read().await;
             let mnemonic = config.mnemonic.as_ref().ok_or_else(|| anyhow!("No mnemonic"))?;
             let seed = mnemonic_to_seed(mnemonic, "")?;
             (seed, config.default_node.clone(), config.receive_index, config.change_index)
         };
-        // 1. Prepare batch of addresses to scan
+
+        #[cfg(target_os = "android")]
+        if node_addr.starts_with("127.0.0.1") || node_addr.starts_with("localhost") {
+            node_addr = node_addr.replace("127.0.0.1", "10.0.2.2").replace("localhost", "10.0.2.2");
+        }
+
         let mut addresses_to_query = Vec::new();
         let mut hash_to_address = HashMap::new();
         let mut local_path_cache = HashMap::new();
 
-        // Prepare receive chain
         for i in 0..=(receive_index + GAP_LIMIT) {
             let path = format!("m/44'/42'/0'/0/{}", i);
             let priv_key = PrivateKey::derive_from_seed(&seed, &path)?;
             let pubkey = priv_key.public_key();
             let address = pubkey.to_address();
             let hash = pubkey.hash();
-            
-            debug!("DERIVING: path={}, hash={}, address={}", path, hash, address);
-            
             addresses_to_query.push(hash);
             hash_to_address.insert(hash, address.clone());
             local_path_cache.insert(address, path);
         }
 
-        // Prepare change chain
         for i in 0..=(change_index + GAP_LIMIT) {
             let path = format!("m/44'/42'/0'/1/{}", i);
             let priv_key = PrivateKey::derive_from_seed(&seed, &path)?;
             let pubkey = priv_key.public_key();
             let address = pubkey.to_address();
             let hash = pubkey.hash();
-            
-            debug!("DERIVING CHANGE: path={}, hash={}, address={}", path, hash, address);
-
             addresses_to_query.push(hash);
             hash_to_address.insert(hash, address.clone());
             local_path_cache.insert(address, path);
         }
 
-        // 2. Query node in ONE batch
-        let mut stream = TcpStream::connect(&node_addr).await?;
+        let mut stream = timeout(Duration::from_secs(5), TcpStream::connect(&node_addr))
+            .await
+            .map_err(|_| anyhow!("Connection timed out to {}", node_addr))??;
+
         let message = Message::FetchUTXOsBatch(addresses_to_query);
         message.send_async(&mut stream).await?;
 
@@ -110,7 +111,6 @@ impl Wallet {
             _ => return Err(anyhow!("Unexpected response from node: {:?}", response)),
         };
 
-        // 3. Process results and update state
         let mut new_utxos = HashMap::new();
         let mut highest_receive = receive_index;
         let mut highest_change = change_index;
@@ -118,9 +118,9 @@ impl Wallet {
         for (hash, utxos) in batch_results {
             if utxos.is_empty() { continue; }
             
-            // Only take UTXOs that are NOT marked (not pending in mempool)
+            // IMPROVEMENT: We no longer filter by !marked.
+            // This allows the balance to stay consistent by including "Pending" change.
             let filtered: Vec<_> = utxos.into_iter()
-                .filter(|(_, marked)| !*marked)
                 .map(|(o, _)| o)
                 .collect();
             
@@ -130,7 +130,6 @@ impl Wallet {
                 let path = local_path_cache.get(address).unwrap();
                 new_utxos.insert(address.clone(), filtered);
                 
-                // Update indices if we found activity
                 let parts: Vec<&str> = path.split('/').collect();
                 let chain: u32 = parts[4].parse()?;
                 let index: u32 = parts[5].parse()?;
@@ -143,14 +142,12 @@ impl Wallet {
             }
         }
 
-        // 4. Atomic update of global state
         {
             let mut state = self.state.write().await;
             state.utxos = new_utxos;
             state.path_cache.extend(local_path_cache);
         }
 
-        // 5. Update config if indices moved
         if highest_receive > receive_index || highest_change > change_index {
             let mut config = self.config.write().await;
             config.receive_index = highest_receive;
@@ -220,7 +217,6 @@ impl Wallet {
                 pubkey_hash: change_key.public_key().hash(),
             });
 
-            // Update local state and config for the change
             {
                 let mut state = self.state.write().await;
                 state.path_cache.insert(change_address, change_path);

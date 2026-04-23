@@ -2,7 +2,7 @@ use zen_coin_lib::wallet::Wallet;
 
 #[tokio::main]
 async fn main() {
-    let alice_w = Wallet::load_or_create_profile("alice", None).await.unwrap();
+    let alice_w = Wallet::load_or_create_profile("alice", None, None).await.unwrap();
     alice_w.fetch_utxos().await.unwrap();
     
     let address = alice_w.get_current_address().await.unwrap();

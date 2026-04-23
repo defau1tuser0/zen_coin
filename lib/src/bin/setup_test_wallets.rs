@@ -4,8 +4,8 @@ use zen_coin_lib::wallet_config::Recipient;
 #[tokio::main]
 async fn main() {
     // 1. Load or create profiles
-    let alice_w = Wallet::load_or_create_profile("alice", None).await.unwrap();
-    let bob_w = Wallet::load_or_create_profile("bob", None).await.unwrap();
+    let alice_w = Wallet::load_or_create_profile("alice", None, None).await.unwrap();
+    let bob_w = Wallet::load_or_create_profile("bob", None, None).await.unwrap();
 
     let alice_addr = alice_w.get_current_address().await.unwrap();
     let bob_addr = bob_w.get_current_address().await.unwrap();
