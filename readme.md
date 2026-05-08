@@ -7,7 +7,7 @@ Zen Coin is a Decentralized Peer-to-Peer Cryptocurrency. It's in a way a Basic d
 To run this project, you'll need to install Rust. We recommend using Rustup, the official Rust installer.
 
 \*\*\*\* On Linux or macOS:
-
+[crypto.rs](lib/src/crypto.rs)
 Open a terminal and run:
 
 #+BEGIN_SRC sh
@@ -62,12 +62,12 @@ After installation, restart your terminal or command prompt.
 
 5. Run the miner:
    #+BEGIN_SRC sh
-   cargo run --release --bin miner -- --address <NODE_ADDRESS> --public-key-file <PUBLIC_KEY_FILE>
+   cargo run --release --bin miner -- --profile <profile_name>
    #+END_SRC
 
    Example:
    #+BEGIN_SRC sh
-   cargo run --release --bin miner -- --address 127.0.0.1:9000 --public-key-file keys/alice.pub.pem
+   cargo run --release --bin miner -- --address 127.0.0.1:9000 --profile alice
    #+END_SRC
 
 6. Run the wallet:

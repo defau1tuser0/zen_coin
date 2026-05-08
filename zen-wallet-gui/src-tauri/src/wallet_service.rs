@@ -307,7 +307,7 @@ impl WalletService {
             let tx = wallet
                 .create_transaction(recipient_hash, amount)
                 .await
-                .map_err(|e| format!("Creation failed: {}", e))?;
+                .map_err(|e| e.to_string())?;
 
             let tx_id = tx.hash().to_string();
             let config_node = Some(wallet.config.read().await.default_node.clone());

@@ -14,18 +14,12 @@ import {
   ShieldCheck,
   UserRound,
   Users,
-  Wallet,
   Settings,
   Server,
 } from "lucide-react";
 
 import darkSplashVideo from "../assets/opening_animation/Simple_android_ZenDark.mp4";
 import lightSplashVideo from "../assets/opening_animation/Simple_android_ZenLight.mp4";
-
-import plainDarkLogo from "../assets/logo/plain_dark_logo.png";
-import plainLightLogo from "../assets/logo/plain_light_logo.png";
-import glossyDarkLogo from "../assets/logo/glossy_frame_dark_logo.png";
-import glossyLightLogo from "../assets/logo/glossy_frame_light_logo.png";
 
 type WalletStatus = "Uninitialized" | "Locked" | "Ready";
 type View =
@@ -99,6 +93,16 @@ function formatZen(value: number) {
   return fractional ? `${whole}.${fractional}` : `${whole}`;
 }
 
+function formatAmount(value: number) {
+  const absValue = Math.abs(value);
+  if (absValue === 0) return "0 Zen";
+  // If less than 0.001 Zen (100,000 Z), show as Z
+  if (absValue < 100_000) {
+    return `${absValue} Z`;
+  }
+  return `${formatZen(absValue)} Zen`;
+}
+
 function parseZenToZ(value: string) {
   const normalized = value.trim();
   if (!/^\d+(\.\d{0,8})?$/.test(normalized)) return null;
@@ -159,23 +163,69 @@ function isValidPin(value: string) {
   return value.length === PIN_LENGTH && /^\d{6}$/.test(value);
 }
 
+function SwipeableBanner({
+  children,
+  onDismiss,
+  className = "",
+}: {
+  children: React.ReactNode;
+  onDismiss: () => void;
+  className?: string;
+}) {
+  const [offsetX, setOffsetX] = useState(0);
+  const [isDragging, setIsDragging] = useState(false);
+  const startX = useRef(0);
+
+  const handlePointerDown = (e: React.PointerEvent) => {
+    startX.current = e.clientX;
+    setIsDragging(true);
+    (e.target as HTMLElement).setPointerCapture(e.pointerId);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent) => {
+    if (!isDragging) return;
+    const diff = e.clientX - startX.current;
+    setOffsetX(diff);
+  };
+
+  const handlePointerUp = (e: React.PointerEvent) => {
+    if (!isDragging) return;
+    setIsDragging(false);
+    (e.target as HTMLElement).releasePointerCapture(e.pointerId);
+
+    if (Math.abs(offsetX) > 100) {
+      onDismiss();
+    } else {
+      setOffsetX(0);
+    }
+  };
+
+  return (
+    <div
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerUp}
+      style={{
+        transform: `translateX(${offsetX}px)`,
+        opacity: 1 - Math.abs(offsetX) / 300,
+        transition: isDragging ? "none" : "transform 0.3s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.3s ease",
+        touchAction: "none",
+      }}
+      className={`cursor-grab active:cursor-grabbing ${className}`}
+    >
+      {children}
+    </div>
+  );
+}
+
 function Splash({ theme, onComplete }: { theme: "light" | "dark"; onComplete: () => void }) {
-  const [stage, setStage] = useState<"image" | "video">("image");
   const [isVisible, setIsVisible] = useState(false);
   const [isFadingOut, setIsFadingOut] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
 
   const videoSrc = theme === "dark" ? darkSplashVideo : lightSplashVideo;
-  const glossyLogo = theme === "dark" ? glossyLightLogo : glossyDarkLogo;
   const bgColor = theme === "dark" ? "#000000" : "#ffffff";
-
-  useEffect(() => {
-    // Show glossy image for 1.2 seconds, then transition to video
-    const timer = setTimeout(() => {
-      setStage("video");
-    }, 1200);
-    return () => clearTimeout(timer);
-  }, []);
 
   const handleEnded = () => {
     setIsFadingOut(true);
@@ -187,26 +237,18 @@ function Splash({ theme, onComplete }: { theme: "light" | "dark"; onComplete: ()
       className={`fixed inset-0 z-[100] flex items-center justify-center overflow-hidden transition-opacity duration-500 ${isFadingOut ? "opacity-0" : "opacity-100"}`}
       style={{ backgroundColor: bgColor }}
     >
-      {stage === "image" ? (
-        <img
-          src={glossyLogo}
-          alt="Zen"
-          className="h-40 w-auto object-contain animate-in fade-in zoom-in duration-700"
-        />
-      ) : (
-        <video
-          ref={videoRef}
-          src={videoSrc}
-          autoPlay
-          muted
-          playsInline
-          webkit-playsinline="true"
-          preload="auto"
-          onPlaying={() => setIsVisible(true)}
-          onEnded={handleEnded}
-          className={`h-full w-full object-cover transition-opacity duration-300 ${isVisible ? "opacity-100" : "opacity-0"}`}
-        />
-      )}
+      <video
+        ref={videoRef}
+        src={videoSrc}
+        autoPlay
+        muted
+        playsInline
+        webkit-playsinline="true"
+        preload="auto"
+        onPlaying={() => setIsVisible(true)}
+        onEnded={handleEnded}
+        className={`h-full w-full object-cover transition-opacity duration-300 ${isVisible ? "opacity-100" : "opacity-0"}`}
+      />
     </div>
   );
 }
@@ -235,11 +277,14 @@ function App() {
   const [receiveAmountZen, setReceiveAmountZen] = useState("");
   const [copyFeedback, setCopyFeedback] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
+  const [activeHistoryTxId, setActiveHistoryTxId] = useState("");
+  const [showFullBalance, setShowFullBalance] = useState(false);
   const [isSending, setIsSending] = useState(false);
   const [qrAmountLocked, setQrAmountLocked] = useState(false);
   const [history, setHistory] = useState<TransactionHistoryEntry[]>([]);
   const [historySearch, setHistorySearch] = useState("");
   const [contacts, setContacts] = useState<Contact[]>(loadStoredContacts);
+  const [contactsSearch, setContactsSearch] = useState("");
   const [activeContactKey, setActiveContactKey] = useState("");
   const [isAddContactOpen, setIsAddContactOpen] = useState(false);
   const [deletingContact, setDeletingContact] = useState<Contact | null>(null);
@@ -642,9 +687,8 @@ function App() {
   function clearLocalContacts() {
     setContacts([]);
     setActiveContactKey("");
-    if (typeof window !== "undefined") {
-      localStorage.removeItem(CONTACTS_STORAGE_KEY);
-    }
+    if (typeof window === "undefined") return;
+    localStorage.removeItem(CONTACTS_STORAGE_KEY);
   }
 
   function openAddContact() {
@@ -821,7 +865,7 @@ function App() {
                   ))}
                 </div>
                 <div className="mt-4 text-[10px] text-red-500 font-medium uppercase tracking-wider text-center">
-                  Copiability and Screenshots are disabled for your safety
+                  Don't Screenshot or save these words over the internet
                 </div>
               </div>
             ) : (
@@ -929,15 +973,10 @@ function App() {
   }
 
   function renderOnboarding() {
-    const logoSrc = theme === "dark" ? plainLightLogo : plainDarkLogo;
     return (
       <div className="flex flex-1 flex-col justify-center px-6 py-12 text-center">
-        <div className="mx-auto flex h-24 w-auto items-center justify-center">
-          <img src={logoSrc} alt="Zen Logo" className="h-full w-auto object-contain" />
-        </div>
-        <div className="mt-8 space-y-2">
+        <div className="mt-8">
           <h1 className="text-3xl font-semibold text-neutral-950 dark:text-white">Zen Coin Wallet</h1>
-          <p className="text-sm text-neutral-500 dark:text-neutral-400">Your decentralized peer-to-peer cryptocurrency.</p>
         </div>
         <div className="mt-8 text-left">
           <label htmlFor="wallet-display-name" className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
@@ -1267,7 +1306,6 @@ function App() {
   }
 
   function renderReadyHeader() {
-    const logoSrc = theme === "dark" ? plainLightLogo : plainDarkLogo;
     return (
       <header className="relative border-b border-neutral-200 px-5 py-4 dark:border-neutral-800">
         <div className="flex items-center justify-between">
@@ -1279,8 +1317,7 @@ function App() {
             <Menu className="h-6 w-6" />
           </button>
           <div className="flex items-center gap-2">
-            <img src={logoSrc} alt="Zen Logo" className="h-6 w-auto object-contain" />
-            <div className="text-xl font-semibold tracking-tight text-neutral-950 dark:text-white">Zen Wallet</div>
+            <div className="text-xl font-semibold tracking-tight text-neutral-950 dark:text-white">Zen Coin Wallet</div>
           </div>
           <div className="w-10" />
         </div>
@@ -1316,13 +1353,45 @@ function App() {
   }
 
   function renderHome() {
+    const formatted = formatAmount(balance);
+    const [amount, unit] = formatted.split(" ");
+    
+    // Truncation logic: if Zen and has more than 2 decimal places
+    const isZen = unit === "Zen";
+    const parts = amount.split(".");
+    const hasManyDecimals = isZen && parts.length > 1 && parts[1].length > 2;
+    
+    const displayAmount = (!showFullBalance && hasManyDecimals) 
+      ? `${parts[0]}.${parts[1].slice(0, 2)}` 
+      : amount;
+
     return (
       <div className="flex flex-1 flex-col justify-between px-6 pb-8 pt-10">
         <div className="flex flex-1 flex-col items-center justify-center text-center">
-          <div className="flex items-end gap-3 text-neutral-950 dark:text-white">
-            <span className="text-6xl font-semibold leading-none tracking-tight">{formatZen(balance)}</span>
-            <span className="pb-2 text-3xl font-medium">Zen</span>
-          </div>
+          <button 
+            onClick={() => setShowFullBalance(!showFullBalance)}
+            className={`flex flex-col items-center transition-all duration-300 active:scale-95 ${showFullBalance ? "gap-2" : "gap-0"}`}
+          >
+            <div className="flex items-end text-neutral-950 dark:text-white">
+              <span className={`${showFullBalance ? "text-4xl" : "text-6xl"} font-semibold leading-none tracking-tight transition-all duration-300`}>
+                {displayAmount}
+                {!showFullBalance && hasManyDecimals && (
+                  <span className="text-neutral-300 dark:text-neutral-600 transition-colors">..</span>
+                )}
+              </span>
+              {!showFullBalance && (
+                <span className="ml-3 pb-2 text-3xl font-medium transition-all duration-300">
+                  {unit}
+                </span>
+              )}
+            </div>
+            {showFullBalance && (
+              <div className="text-2xl font-medium text-neutral-400 dark:text-neutral-500 animate-in fade-in slide-in-from-top-1 duration-300">
+                {unit}
+              </div>
+            )}
+          </button>
+          
           <div className="mt-4 inline-flex items-center gap-2 rounded-full bg-neutral-100 dark:bg-neutral-800 px-4 py-2 text-sm font-medium text-neutral-600 dark:text-neutral-400">
             <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
             Wallet Balance
@@ -1347,15 +1416,35 @@ function App() {
   }
 
   function renderContacts() {
+    const normalizedSearch = contactsSearch.trim().toLowerCase();
+    const filteredContacts = contacts.filter((contact) => {
+      if (!normalizedSearch) return true;
+      return (
+        contact.name.toLowerCase().includes(normalizedSearch) ||
+        contact.address.toLowerCase().includes(normalizedSearch)
+      );
+    });
+
     return (
       <div className="relative flex flex-1 flex-col px-6 pb-24 pt-6">
-        <div className="space-y-4">
-          {contacts.length === 0 ? (
+        <div>
+          <h2 className="text-xl font-semibold text-neutral-950 dark:text-white">Contacts</h2>
+          <input
+            type="text"
+            placeholder="Search by name or address"
+            className="mt-4 w-full rounded-[1.5rem] border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 px-4 py-4 text-base text-neutral-950 dark:text-white focus:border-neutral-400 focus:outline-none"
+            value={contactsSearch}
+            onChange={(event) => setContactsSearch(event.target.value)}
+          />
+        </div>
+
+        <div className="mt-6 space-y-4">
+          {filteredContacts.length === 0 ? (
             <div className="rounded-[2rem] border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 px-5 py-6 text-sm text-neutral-500 dark:text-neutral-400 shadow-sm text-center">
-              No contacts yet.
+              {contacts.length === 0 ? "No contacts yet." : "No matching contacts found."}
             </div>
           ) : (
-            contacts.map((contact) => {
+            filteredContacts.map((contact) => {
               const isExpanded = activeContactKey === contact.address;
               return (
                 <div
@@ -1651,30 +1740,26 @@ function App() {
           ) : (
             filteredHistory.map((entry) => {
               const directionIn = entry.direction === "in";
-              const contactName = contactNamesByAddress.get(entry.relatedAddress);
+              const contact = contacts.find(c => c.address === entry.relatedAddress);
+              const contactName = contact?.name;
               const isKnownContact = Boolean(contactName);
+              const isExpanded = activeHistoryTxId === entry.txId;
 
               return (
                 <div
                   key={`${entry.direction}-${entry.txId}`}
-                  className="rounded-[2rem] border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 px-5 py-4 shadow-sm"
+                  className={`group relative rounded-[2rem] border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 shadow-sm transition-all duration-200 ${
+                    isExpanded ? "border-neutral-400 dark:border-neutral-600" : "hover:border-neutral-300 dark:hover:border-neutral-700"
+                  }`}
                 >
-                  <div className="flex items-start justify-between gap-4">
+                  <button
+                    onClick={() => setActiveHistoryTxId(isExpanded ? "" : entry.txId)}
+                    className="flex w-full items-start justify-between gap-4 p-5 text-left"
+                  >
                     <div className="flex min-w-0 items-start gap-3">
-                      {isKnownContact ? (
-                        <div className="mt-0.5 inline-flex h-9 w-9 items-center justify-center rounded-full bg-blue-50 text-blue-600">
-                          <Users className="h-4 w-4" />
-                        </div>
-                      ) : (
-                        <button
-                          onClick={() => openAddContactForAddress(entry.relatedAddress)}
-                          className="mt-0.5 inline-flex h-9 w-9 items-center justify-center rounded-full bg-red-50 text-red-600 transition hover:bg-red-100"
-                          aria-label="Add contact"
-                          title="Add contact"
-                        >
-                          <PlusCircle className="h-4 w-4" />
-                        </button>
-                      )}
+                      <div className={`mt-0.5 inline-flex h-9 w-9 items-center justify-center rounded-full ${isKnownContact ? "bg-blue-50 text-blue-600 dark:bg-blue-900/20 dark:text-blue-400" : "bg-red-50 text-red-600 dark:bg-red-900/20 dark:text-red-400"}`}>
+                        {isKnownContact ? <Users className="h-4 w-4" /> : <PlusCircle className="h-4 w-4" />}
+                      </div>
                       <div className="min-w-0">
                         <div className="truncate text-sm font-medium text-neutral-950 dark:text-white">
                           {contactName ?? truncateAddress(entry.relatedAddress)}
@@ -1689,9 +1774,44 @@ function App() {
                     </div>
                     <div className={`text-sm font-semibold ${directionIn ? "text-emerald-600" : "text-red-600"}`}>
                       {directionIn ? "+" : "-"}
-                      {formatZen(Math.abs(entry.amount))} Zen
+                      {formatAmount(Math.abs(entry.amount))}
                     </div>
-                  </div>
+                  </button>
+
+                  {isExpanded && (
+                    <div className="mt-1 flex gap-2 p-2 pt-0 animate-in fade-in slide-in-from-top-2 duration-200">
+                      <button
+                        onClick={() => {
+                          if (contact) {
+                            openSendForContact(contact);
+                          } else {
+                            setRecipientInput(entry.relatedAddress);
+                            setAmountZen("");
+                            setQrAmountLocked(false);
+                            setSelectedContact(null);
+                            setView("send");
+                            setActiveTab("home");
+                            setIsMenuOpen(false);
+                          }
+                        }}
+                        className="flex-1 rounded-[1.25rem] bg-neutral-950 dark:bg-white py-3 text-sm font-semibold text-white dark:text-black transition hover:bg-neutral-800 dark:hover:bg-neutral-200"
+                      >
+                        Send
+                      </button>
+                      <button
+                        onClick={() => {
+                          if (contact) {
+                            openEditContact(contact);
+                          } else {
+                            openAddContactForAddress(entry.relatedAddress);
+                          }
+                        }}
+                        className="flex-1 rounded-[1.25rem] bg-neutral-100 dark:bg-neutral-800 py-3 text-sm font-semibold text-neutral-950 dark:text-white transition hover:bg-neutral-200 dark:hover:bg-neutral-700"
+                      >
+                        {isKnownContact ? "Edit" : "Add"}
+                      </button>
+                    </div>
+                  )}
                 </div>
               );
             })
@@ -1814,20 +1934,24 @@ function App() {
 
         <main className="flex-1 flex flex-col overflow-hidden">
           {errorMessage && (
-            <div className="mx-4 mt-4 rounded-[1.5rem] bg-red-50 px-4 py-3 text-sm text-red-600 dark:bg-red-900/20 dark:text-red-400 shadow-sm animate-in fade-in slide-in-from-top-2 duration-200">
-              {errorMessage}
-            </div>
+            <SwipeableBanner onDismiss={() => setErrorMessage("")}>
+              <div className="mx-4 mt-4 rounded-[1.5rem] bg-red-50 px-4 py-3 text-sm text-red-600 dark:bg-red-900/20 dark:text-red-400 shadow-sm animate-in fade-in slide-in-from-top-2 duration-200">
+                {errorMessage}
+              </div>
+            </SwipeableBanner>
           )}
 
           {statusMessage && (
-            <div className="mx-4 mt-4 rounded-[1.5rem] bg-emerald-50 px-4 py-3 text-sm text-emerald-600 dark:bg-emerald-900/20 dark:text-emerald-400 shadow-sm animate-in fade-in slide-in-from-top-2 duration-200 flex items-center gap-2">
-               {statusMessage === "Connecting..." ? (
-                 <div className="h-3 w-3 rounded-full border-2 border-emerald-600 border-t-transparent animate-spin" />
-               ) : (
-                 <Check className="h-4 w-4" />
-               )}
-               {statusMessage}
-            </div>
+            <SwipeableBanner onDismiss={() => setStatusMessage("")}>
+              <div className="mx-4 mt-4 rounded-[1.5rem] bg-emerald-50 px-4 py-3 text-sm text-emerald-600 dark:bg-emerald-900/20 dark:text-emerald-400 shadow-sm animate-in fade-in slide-in-from-top-2 duration-200 flex items-center gap-2">
+                 {statusMessage === "Connecting..." ? (
+                   <div className="h-3 w-3 rounded-full border-2 border-emerald-600 border-t-transparent animate-spin" />
+                 ) : (
+                   <Check className="h-4 w-4" />
+                 )}
+                 {statusMessage}
+              </div>
+            </SwipeableBanner>
           )}
 
           <div className="flex-1 flex flex-col overflow-y-auto">
@@ -1840,7 +1964,7 @@ function App() {
             {view === "contacts" && renderContacts()}
             {view === "history" && renderHistory()}
             {view === "profile" && renderProfile()}
-            {view === "pin-change" | "pin-change" === view && renderPinChange()}
+            {view === "pin-change" && renderPinChange()}
             {view === "receive" && renderReceive()}
             {view === "send" && renderSend()}
           </div>

@@ -47,3 +47,15 @@ where
         Self::load(file)
     }
 }
+
+pub fn format_z(z: u64) -> String {
+    if z == 0 {
+        return "0 Zen".to_string();
+    }
+    if z < 100_000 {
+        format!("{} Z", z)
+    } else {
+        let zen = z as f64 / 100_000_000.0;
+        format!("{} Zen", zen)
+    }
+}

@@ -12,6 +12,7 @@ use crate::crypto::{mnemonic_to_seed, PrivateKey};
 use crate::network::Message;
 use crate::types::{Transaction, TransactionInput, TransactionOutput};
 use crate::wallet_config::WalletConfig;
+use crate::util::format_z;
 
 const GAP_LIMIT: u32 = 20;
 
@@ -197,7 +198,11 @@ impl Wallet {
         }
 
         if input_sum < total_needed {
-            return Err(anyhow!("Insufficient funds. Have: {}, Need: {}", input_sum, total_needed));
+            return Err(anyhow!(
+                "Insufficient balance, have {} require {} more.",
+                format_z(input_sum),
+                format_z(total_needed - input_sum)
+            ));
         }
 
         let mut outputs = vec![TransactionOutput {
