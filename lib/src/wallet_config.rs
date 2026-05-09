@@ -84,7 +84,7 @@ impl Default for WalletConfig {
             contacts: vec![],
             sent_history: vec![],
             received_history: vec![],
-            default_node: "127.0.0.1:9000".to_string(),
+            default_node: "100.73.83.9:9000".to_string(),
             fee_config: FeeConfig {
                 fee_type: FeeType::Fixed,
                 value: 0.0,

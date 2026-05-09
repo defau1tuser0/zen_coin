@@ -1,16 +1,23 @@
 import { useEffect, useState, useLayoutEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrent as getCurrentDeepLinks, onOpenUrl } from "@tauri-apps/plugin-deep-link";
+import { isPermissionGranted, requestPermission } from "@tauri-apps/plugin-notification";
+import QrScanner from "qr-scanner";
 import { QRCodeCanvas } from "qrcode.react";
 import {
   ArrowLeft,
   Check,
   Clock3,
   Copy,
+  Image,
+  Keyboard,
   House,
   Lock,
   Menu,
   PlusCircle,
   Download,
+  RefreshCw,
+  ScanLine,
   ShieldCheck,
   UserRound,
   Users,
@@ -58,11 +65,18 @@ type TransactionHistoryEntry = {
 };
 
 type PinSetupSource = "create" | "import";
+type SendMode = "scanner" | "keyboard";
 
 const ZEN_MULTIPLIER = 100_000_000;
 const CONTACTS_STORAGE_KEY = "zen-wallet-contacts";
 const DISPLAY_NAME_LIMIT = 20;
 const PIN_LENGTH = 6;
+const DEFAULT_SCANNER_MESSAGE = "Point your camera at a Zen QR code.";
+const PULL_TRIGGER_DISTANCE = 72;
+const MAX_PULL_DISTANCE = 96;
+const PULL_REFRESH_TIMEOUT_MS = 10_000;
+const PULL_REFRESH_POLL_MS = 1_500;
+const PULL_START_ZONE_PX = 120;
 
 function loadStoredContacts(): Contact[] {
   if (typeof window === "undefined") return [];
@@ -163,6 +177,32 @@ function isValidPin(value: string) {
   return value.length === PIN_LENGTH && /^\d{6}$/.test(value);
 }
 
+function isReadyWalletView(view: View) {
+  return (
+    view === "home" ||
+    view === "contacts" ||
+    view === "history" ||
+    view === "profile" ||
+    view === "pin-change" ||
+    view === "receive" ||
+    view === "send"
+  );
+}
+
+function isAndroidDevice() {
+  if (typeof navigator === "undefined") return false;
+  return /android/i.test(navigator.userAgent);
+}
+
+function getScannerErrorMessage(error: unknown) {
+  const message = error instanceof Error ? error.message : String(error);
+  if (message === QrScanner.NO_QR_CODE_FOUND) return "No QR code found.";
+  if (message.toLowerCase().includes("permission")) {
+    return "Camera access was denied. Use Keyboard or Gallery to continue.";
+  }
+  return message;
+}
+
 function SwipeableBanner({
   children,
   onDismiss,
@@ -254,6 +294,7 @@ function Splash({ theme, onComplete }: { theme: "light" | "dark"; onComplete: ()
 }
 
 function App() {
+  const isAndroid = isAndroidDevice();
   const [showSplash, setShowSplash] = useState(true);
   const [view, setView] = useState<View>("unlock");
   const [activeTab, setActiveTab] = useState<ReadyTab>("home");
@@ -274,11 +315,17 @@ function App() {
   const [statusMessage, setStatusMessage] = useState("");
   const [recipientInput, setRecipientInput] = useState("");
   const [amountZen, setAmountZen] = useState("");
+  const [qrRecipientLocked, setQrRecipientLocked] = useState(false);
+  const [sendMode, setSendMode] = useState<SendMode>("keyboard");
+  const [scannerMessage, setScannerMessage] = useState(DEFAULT_SCANNER_MESSAGE);
   const [receiveAmountZen, setReceiveAmountZen] = useState("");
   const [copyFeedback, setCopyFeedback] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
   const [activeHistoryTxId, setActiveHistoryTxId] = useState("");
   const [showFullBalance, setShowFullBalance] = useState(false);
+  const [pullDistance, setPullDistance] = useState(0);
+  const [isPullDragging, setIsPullDragging] = useState(false);
+  const [isPullRefreshing, setIsPullRefreshing] = useState(false);
   const [isSending, setIsSending] = useState(false);
   const [qrAmountLocked, setQrAmountLocked] = useState(false);
   const [history, setHistory] = useState<TransactionHistoryEntry[]>([]);
@@ -288,6 +335,8 @@ function App() {
   const [activeContactKey, setActiveContactKey] = useState("");
   const [isAddContactOpen, setIsAddContactOpen] = useState(false);
   const [deletingContact, setDeletingContact] = useState<Contact | null>(null);
+  const [isLogoutConfirmOpen, setIsLogoutConfirmOpen] = useState(false);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [contactModalMode, setContactModalMode] = useState<ContactModalMode>("add");
   const [editingContactKey, setEditingContactKey] = useState("");
   const [contactName, setContactName] = useState("");
@@ -297,8 +346,8 @@ function App() {
   const [selectedContact, setSelectedContact] = useState<Contact | null>(null);
 
   const [theme, setTheme] = useState<"light" | "dark">(() => {
-    if (typeof window === "undefined") return "light";
-    return (localStorage.getItem("zen-theme") as "light" | "dark") || "light";
+    if (typeof window === "undefined") return "dark";
+    return (localStorage.getItem("zen-theme") as "light" | "dark") || "dark";
   });
 
   const [mnemonicPin, setMnemonicPin] = useState("");
@@ -312,6 +361,14 @@ function App() {
   const [nodeAddress, setNodeAddress] = useState("");
   const [isNodeSettingsOpen, setIsNodeSettingsOpen] = useState(false);
   const [isUpdatingNode, setIsUpdatingNode] = useState(false);
+  const [pendingDeepLink, setPendingDeepLink] = useState<string | null>(null);
+
+  const scannerVideoRef = useRef<HTMLVideoElement | null>(null);
+  const galleryInputRef = useRef<HTMLInputElement | null>(null);
+  const qrScannerRef = useRef<QrScanner | null>(null);
+  const notificationPermissionRequestedRef = useRef(false);
+  const contentScrollRef = useRef<HTMLDivElement | null>(null);
+  const pullStartYRef = useRef<number | null>(null);
 
   // Apply theme immediately to avoid flash
   useLayoutEffect(() => {
@@ -366,14 +423,7 @@ function App() {
   }, [view]);
 
   useEffect(() => {
-    const walletReady =
-      view === "home" ||
-      view === "contacts" ||
-      view === "history" ||
-      view === "profile" ||
-      view === "pin-change" ||
-      view === "receive" ||
-      view === "send";
+    const walletReady = isReadyWalletView(view);
     if (!walletReady) return;
 
     // Slower refresh (10s) to be more mobile-friendly
@@ -383,6 +433,109 @@ function App() {
 
     return () => window.clearInterval(interval);
   }, [view]);
+
+  useEffect(() => {
+    let mounted = true;
+    let unlisten: (() => void) | undefined;
+
+    const queueDeepLink = (url: string) => {
+      if (!parseZenRequest(url)) return;
+      setPendingDeepLink(url);
+    };
+
+    const registerDeepLinks = async () => {
+      try {
+        const currentUrls = await getCurrentDeepLinks();
+        if (!mounted) return;
+        currentUrls?.forEach(queueDeepLink);
+      } catch {
+        // Ignore platforms where no deep link payload is available at startup.
+      }
+
+      try {
+        unlisten = await onOpenUrl((urls) => {
+          urls.forEach(queueDeepLink);
+        });
+      } catch {
+        // Ignore platforms without live deep link events.
+      }
+    };
+
+    void registerDeepLinks();
+
+    return () => {
+      mounted = false;
+      void unlisten?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!pendingDeepLink || !isReadyWalletView(view)) return;
+    applyExternalRecipientValue(pendingDeepLink);
+    setSendMode("keyboard");
+    setPendingDeepLink(null);
+  }, [pendingDeepLink, view]);
+
+  useEffect(() => {
+    if (view !== "send" || sendMode !== "scanner") return;
+
+    const video = scannerVideoRef.current;
+    if (!video) return;
+
+    let cancelled = false;
+    setScannerMessage("Requesting camera access...");
+
+    const scanner = new QrScanner(
+      video,
+      (result) => {
+        if (cancelled) return;
+        applyExternalRecipientValue(result.data);
+        setSendMode("keyboard");
+      },
+      {
+        preferredCamera: "environment",
+        returnDetailedScanResult: true,
+      },
+    );
+
+    qrScannerRef.current = scanner;
+
+    void scanner
+      .start()
+      .then(() => {
+        if (cancelled) return;
+        setScannerMessage(DEFAULT_SCANNER_MESSAGE);
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        const message = getScannerErrorMessage(error);
+        setScannerMessage(message);
+        setErrorMessage(message);
+      });
+
+    return () => {
+      cancelled = true;
+      qrScannerRef.current = null;
+      scanner.destroy();
+    };
+  }, [sendMode, view]);
+
+  useEffect(() => {
+    if (!isAndroid || notificationPermissionRequestedRef.current || !isReadyWalletView(view)) return;
+
+    notificationPermissionRequestedRef.current = true;
+
+    void (async () => {
+      try {
+        const granted = await isPermissionGranted();
+        if (!granted) {
+          await requestPermission();
+        }
+      } catch {
+        // Notification permission is non-blocking for wallet usage.
+      }
+    })();
+  }, [isAndroid, view]);
 
   async function checkStatus() {
     try {
@@ -523,6 +676,38 @@ function App() {
     }
   }
 
+  async function runPullRefresh() {
+    if (isPullRefreshing) return;
+
+    setIsPullRefreshing(true);
+    setPullDistance(PULL_TRIGGER_DISTANCE);
+
+    const startingBalance = balance;
+    const deadline = Date.now() + PULL_REFRESH_TIMEOUT_MS;
+
+    try {
+      while (Date.now() < deadline) {
+        const nextBalance = await invoke<number>("refresh_balance");
+        setBalance(nextBalance);
+
+        if (errorMessage && errorMessage.includes("Connection")) {
+          setErrorMessage("");
+        }
+
+        if (nextBalance > startingBalance) {
+          break;
+        }
+
+        await new Promise((resolve) => window.setTimeout(resolve, PULL_REFRESH_POLL_MS));
+      }
+    } catch (error) {
+      setErrorMessage(String(error));
+    } finally {
+      setIsPullRefreshing(false);
+      setPullDistance(0);
+    }
+  }
+
   async function loadTransactionHistory() {
     try {
       const nextHistory = await invoke<TransactionHistoryEntry[]>("get_transaction_history");
@@ -539,6 +724,61 @@ function App() {
     setSelectedContact(null);
   }
 
+  function handleHomePointerDown(event: React.PointerEvent<HTMLDivElement>) {
+    if (isPullRefreshing || (event.pointerType === "mouse" && event.button !== 0)) return;
+    if ((contentScrollRef.current?.scrollTop ?? 0) > 0) return;
+
+    const bounds = event.currentTarget.getBoundingClientRect();
+    if (event.clientY - bounds.top > PULL_START_ZONE_PX) return;
+
+    pullStartYRef.current = event.clientY;
+    setIsPullDragging(true);
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+
+  function handleHomePointerMove(event: React.PointerEvent<HTMLDivElement>) {
+    if (!isPullDragging || pullStartYRef.current === null || isPullRefreshing) return;
+
+    const deltaY = event.clientY - pullStartYRef.current;
+    if (deltaY <= 0) {
+      setPullDistance(0);
+      return;
+    }
+
+    setPullDistance(Math.min(MAX_PULL_DISTANCE, deltaY * 0.6));
+  }
+
+  function handleHomePointerEnd(event: React.PointerEvent<HTMLDivElement>) {
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+
+    if (!isPullDragging) return;
+
+    setIsPullDragging(false);
+    pullStartYRef.current = null;
+
+    if (pullDistance >= PULL_TRIGGER_DISTANCE) {
+      void runPullRefresh();
+      return;
+    }
+
+    setPullDistance(0);
+  }
+
+  function openScannerSend() {
+    setRecipientInput("");
+    setAmountZen("");
+    setQrRecipientLocked(false);
+    setQrAmountLocked(false);
+    setSelectedContact(null);
+    setSendMode("scanner");
+    setScannerMessage(DEFAULT_SCANNER_MESSAGE);
+    setView("send");
+    setActiveTab("home");
+    setIsMenuOpen(false);
+  }
+
   function normalizePinInput(value: string) {
     return value.replace(/\D/g, "").slice(0, PIN_LENGTH);
   }
@@ -546,6 +786,76 @@ function App() {
   function toggleTheme() {
     setTheme((prev) => (prev === "light" ? "dark" : "light"));
     setIsMenuOpen(false);
+  }
+
+  function promptLogout() {
+    setIsMenuOpen(false);
+    setIsLogoutConfirmOpen(true);
+  }
+
+  async function handleLogout() {
+    setIsLoggingOut(true);
+
+    try {
+      await invoke("logout_wallet");
+      clearLocalContacts();
+      setAddress("");
+      setBalance(0);
+      setMnemonic("");
+      setWalletDisplayName("");
+      setImportMnemonic("");
+      setPin("");
+      setSetupPin("");
+      setSetupPinConfirm("");
+      setCurrentPin("");
+      setNextPin("");
+      setNextPinConfirm("");
+      setPinFeedback("");
+      setStatusMessage("");
+      setRecipientInput("");
+      setAmountZen("");
+      setQrRecipientLocked(false);
+      setSendMode("keyboard");
+      setScannerMessage(DEFAULT_SCANNER_MESSAGE);
+      setReceiveAmountZen("");
+      setCopyFeedback("");
+      setErrorMessage("");
+      setActiveHistoryTxId("");
+      setShowFullBalance(false);
+      setIsSending(false);
+      setQrAmountLocked(false);
+      setHistory([]);
+      setHistorySearch("");
+      setContactsSearch("");
+      setActiveContactKey("");
+      setIsAddContactOpen(false);
+      setDeletingContact(null);
+      setIsLogoutConfirmOpen(false);
+      setContactModalMode("add");
+      setEditingContactKey("");
+      setContactName("");
+      setContactAddress("");
+      setContactError("");
+      setIsAddressEditable(true);
+      setSelectedContact(null);
+      setMnemonicPin("");
+      setMnemonicPinConfirm("");
+      setPinSetupStep(1);
+      setDisplayName("");
+      setMnemonicPinInput("");
+      setAuthenticatedMnemonic("");
+      setIsMnemonicLoading(false);
+      setNodeAddress("");
+      setIsNodeSettingsOpen(false);
+      setIsUpdatingNode(false);
+      setPendingDeepLink(null);
+      setView("onboarding");
+      setActiveTab("home");
+    } catch (error) {
+      setErrorMessage(String(error));
+    } finally {
+      setIsLoggingOut(false);
+    }
   }
 
   function openPinSetup(source: PinSetupSource) {
@@ -634,6 +944,7 @@ function App() {
 
   function handleRecipientChange(value: string) {
     setRecipientInput(value);
+    setQrRecipientLocked(false);
 
     const parsedRequest = parseZenRequest(value);
     if (!parsedRequest) {
@@ -654,6 +965,45 @@ function App() {
       setAmountZen("");
     }
     setQrAmountLocked(false);
+  }
+
+  function applyExternalRecipientValue(value: string) {
+    const normalized = value.trim();
+    if (!normalized) return;
+
+    const parsedRequest = parseZenRequest(normalized);
+    setRecipientInput(parsedRequest?.address ?? normalized);
+    setSelectedContact(null);
+    setQrRecipientLocked(true);
+
+    if (parsedRequest?.amount !== undefined) {
+      setAmountZen(parsedRequest.amount);
+      setQrAmountLocked(true);
+    } else {
+      setAmountZen("");
+      setQrAmountLocked(false);
+    }
+
+    setScannerMessage(DEFAULT_SCANNER_MESSAGE);
+    setView("send");
+    setActiveTab("home");
+    setIsMenuOpen(false);
+  }
+
+  async function handleGallerySelection(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+
+    try {
+      const result = await QrScanner.scanImage(file, { returnDetailedScanResult: true });
+      applyExternalRecipientValue(result.data);
+      setSendMode("keyboard");
+    } catch (error) {
+      const message = getScannerErrorMessage(error);
+      setErrorMessage(message);
+    } finally {
+      event.target.value = "";
+    }
   }
 
   function handleReceiveAmountChange(value: string) {
@@ -778,8 +1128,10 @@ function App() {
   function openSendForContact(contact: Contact) {
     setRecipientInput(contact.address);
     setAmountZen("");
+    setQrRecipientLocked(false);
     setQrAmountLocked(false);
     setSelectedContact(contact);
+    setSendMode("keyboard");
     setView("send");
     setActiveTab("home");
     setIsMenuOpen(false);
@@ -815,14 +1167,7 @@ function App() {
     ? `zen:${address}?amount=${receiveAmountZen}`
     : `zen:${address}`;
 
-  const readyView =
-    view === "home" ||
-    view === "contacts" ||
-    view === "history" ||
-    view === "profile" ||
-    view === "pin-change" ||
-    view === "receive" ||
-    view === "send";
+  const readyView = isReadyWalletView(view);
 
   function renderProfile() {
     return (
@@ -833,7 +1178,7 @@ function App() {
           </div>
           <h2 className="mt-4 text-2xl font-semibold text-neutral-950 dark:text-white">{displayName || "Zen User"}</h2>
           <div className="mt-2 flex items-center gap-2 rounded-full bg-neutral-100 dark:bg-neutral-800 px-3 py-1.5 text-xs font-medium text-neutral-600 dark:text-neutral-400">
-            <span className="max-w-[180px] truncate">{address}</span>
+            <span className="max-w-[180px] truncate">{truncateAddress(address)}</span>
             <button
               onClick={() => {
                 void navigator.clipboard.writeText(address);
@@ -930,6 +1275,13 @@ function App() {
             </div>
             <ArrowLeft className="h-5 w-5 rotate-180 text-neutral-400" />
           </button>
+
+          <button
+            onClick={promptLogout}
+            className="w-full rounded-[1.75rem] border border-red-200 bg-red-50 px-6 py-4 text-sm font-semibold text-red-600 transition hover:bg-red-100 dark:border-red-900/40 dark:bg-red-900/20 dark:text-red-400 dark:hover:bg-red-900/30"
+          >
+            Logout
+          </button>
         </div>
 
         {isNodeSettingsOpen && (
@@ -937,13 +1289,13 @@ function App() {
             <div className="relative w-full max-w-[340px] rounded-[2.5rem] bg-white dark:bg-neutral-900 p-6 shadow-2xl animate-in zoom-in-95 duration-200">
               <h2 className="text-xl font-bold tracking-tight text-neutral-950 dark:text-white text-center">Node Address</h2>
               <p className="mt-2 text-xs text-neutral-500 dark:text-neutral-400 text-center">
-                Enter your computer's IP address and port (e.g., 192.168.1.5:9000).
+                Enter your node address and port (e.g., 100.73.83.9:9000).
               </p>
 
               <div className="mt-6">
                 <input
                   type="text"
-                  placeholder="Leave empty to use defaults"
+                  placeholder="100.73.83.9:9000"
                   className="w-full bg-neutral-50 dark:bg-neutral-800 border-2 border-transparent focus:border-neutral-950 dark:focus:border-white rounded-2xl px-4 py-3 text-base font-mono font-semibold text-neutral-950 dark:text-white focus:outline-none transition-all"
                   value={nodeAddress}
                   onChange={(e) => setNodeAddress(e.target.value)}
@@ -968,6 +1320,7 @@ function App() {
             </div>
           </div>
         )}
+
       </div>
     );
   }
@@ -1345,6 +1698,13 @@ function App() {
               >
                 PIN
               </button>
+              <div className="my-2 border-t border-neutral-200 dark:border-neutral-800" />
+              <button
+                onClick={promptLogout}
+                className="w-full rounded-xl px-3 py-2 text-left text-sm font-medium text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-900/20"
+              >
+                Logout
+              </button>
             </div>
           </>
         )}
@@ -1366,50 +1726,77 @@ function App() {
       : amount;
 
     return (
-      <div className="flex flex-1 flex-col justify-between px-6 pb-8 pt-10">
-        <div className="flex flex-1 flex-col items-center justify-center text-center">
-          <button 
-            onClick={() => setShowFullBalance(!showFullBalance)}
-            className={`flex flex-col items-center transition-all duration-300 active:scale-95 ${showFullBalance ? "gap-2" : "gap-0"}`}
-          >
-            <div className="flex items-end text-neutral-950 dark:text-white">
-              <span className={`${showFullBalance ? "text-4xl" : "text-6xl"} font-semibold leading-none tracking-tight transition-all duration-300`}>
-                {displayAmount}
-                {!showFullBalance && hasManyDecimals && (
-                  <span className="text-neutral-300 dark:text-neutral-600 transition-colors">..</span>
-                )}
-              </span>
-              {!showFullBalance && (
-                <span className="ml-3 pb-2 text-3xl font-medium transition-all duration-300">
-                  {unit}
-                </span>
-              )}
-            </div>
-            {showFullBalance && (
-              <div className="text-2xl font-medium text-neutral-400 dark:text-neutral-500 animate-in fade-in slide-in-from-top-1 duration-300">
-                {unit}
-              </div>
-            )}
-          </button>
-          
-          <div className="mt-4 inline-flex items-center gap-2 rounded-full bg-neutral-100 dark:bg-neutral-800 px-4 py-2 text-sm font-medium text-neutral-600 dark:text-neutral-400">
-            <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-            Wallet Balance
+      <div
+        className="relative flex flex-1 flex-col px-6 pb-8 pt-10"
+        style={{ touchAction: "pan-x" }}
+        onPointerDown={handleHomePointerDown}
+        onPointerMove={handleHomePointerMove}
+        onPointerUp={handleHomePointerEnd}
+        onPointerCancel={handleHomePointerEnd}
+      >
+        <div
+          className="pointer-events-none absolute left-1/2 top-4 z-10 -translate-x-1/2 transition-opacity duration-200"
+          style={{ opacity: pullDistance > 0 || isPullRefreshing ? 1 : 0 }}
+        >
+          <div className="flex h-10 w-10 items-center justify-center rounded-full bg-white/90 text-neutral-700 shadow-sm dark:bg-neutral-900/90 dark:text-neutral-200">
+            <RefreshCw
+              className={`h-5 w-5 ${isPullRefreshing ? "animate-spin" : ""}`}
+              style={isPullRefreshing ? undefined : { transform: `rotate(${pullDistance * 4}deg)` }}
+            />
           </div>
         </div>
-        <div className="grid grid-cols-2 gap-4">
-          <button
-            onClick={() => resetReadyNavigation("receive")}
-            className="rounded-[1.75rem] bg-neutral-100 dark:bg-neutral-800 px-5 py-4 text-lg font-medium text-neutral-950 dark:text-white transition hover:bg-neutral-200 dark:hover:bg-neutral-700"
-          >
-            Receive
-          </button>
-          <button
-            onClick={() => resetReadyNavigation("send")}
-            className="rounded-[1.75rem] bg-neutral-950 px-5 py-4 text-lg font-medium text-white transition hover:bg-neutral-800 dark:bg-white dark:text-black dark:hover:bg-neutral-200"
-          >
-            Send
-          </button>
+
+        <div
+          className="flex flex-1 flex-col justify-between"
+          style={{
+            transform: `translateY(${pullDistance}px)`,
+            transition: isPullDragging || isPullRefreshing ? "none" : "transform 0.2s ease",
+          }}
+        >
+          <div className="flex flex-1 flex-col items-center justify-center text-center">
+            <button 
+              onClick={() => setShowFullBalance(!showFullBalance)}
+              className={`flex flex-col items-center transition-all duration-300 active:scale-95 ${showFullBalance ? "gap-2" : "gap-0"}`}
+            >
+              <div className="flex items-end text-neutral-950 dark:text-white">
+                <span className={`${showFullBalance ? "text-4xl" : "text-6xl"} font-semibold leading-none tracking-tight transition-all duration-300`}>
+                  {displayAmount}
+                  {!showFullBalance && hasManyDecimals && (
+                    <span className="text-neutral-300 dark:text-neutral-600 transition-colors">..</span>
+                  )}
+                </span>
+                {!showFullBalance && (
+                  <span className="ml-3 pb-2 text-3xl font-medium transition-all duration-300">
+                    {unit}
+                  </span>
+                )}
+              </div>
+              {showFullBalance && (
+                <div className="text-2xl font-medium text-neutral-400 dark:text-neutral-500 animate-in fade-in slide-in-from-top-1 duration-300">
+                  {unit}
+                </div>
+              )}
+            </button>
+            
+            <div className="mt-4 inline-flex items-center gap-2 rounded-full bg-neutral-100 dark:bg-neutral-800 px-4 py-2 text-sm font-medium text-neutral-600 dark:text-neutral-400">
+              <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+              Wallet Balance
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-4">
+            <button
+              onClick={() => resetReadyNavigation("receive")}
+              className="rounded-[1.75rem] bg-neutral-100 dark:bg-neutral-800 px-5 py-4 text-lg font-medium text-neutral-950 dark:text-white transition hover:bg-neutral-200 dark:hover:bg-neutral-700"
+            >
+              Receive
+            </button>
+            <button
+              onClick={() => openScannerSend()}
+              className="rounded-[1.75rem] bg-neutral-950 px-5 py-4 text-lg font-medium text-white transition hover:bg-neutral-800 dark:bg-white dark:text-black dark:hover:bg-neutral-200"
+            >
+              Send
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -1787,8 +2174,10 @@ function App() {
                           } else {
                             setRecipientInput(entry.relatedAddress);
                             setAmountZen("");
+                            setQrRecipientLocked(false);
                             setQrAmountLocked(false);
                             setSelectedContact(null);
+                            setSendMode("keyboard");
                             setView("send");
                             setActiveTab("home");
                             setIsMenuOpen(false);
@@ -1831,45 +2220,131 @@ function App() {
           <ArrowLeft className="h-4 w-4" />
           Back
         </button>
-        <div className="mt-5 rounded-[2rem] border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 p-5 shadow-sm">
-          <h2 className="text-xl font-semibold text-neutral-950 dark:text-white">Send Zen</h2>
-          <div className="mt-5">
-            <label htmlFor="send-recipient" className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
-              {selectedContact ? `Address: ${selectedContact.name}` : "Address"}
-            </label>
+        {sendMode === "scanner" ? (
+          <div className="mt-5 rounded-[2rem] border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 p-5 shadow-sm">
+            <div className="flex items-center gap-2 text-neutral-950 dark:text-white">
+              <ScanLine className="h-5 w-5" />
+              <h2 className="text-xl font-semibold">Scan Zen QR</h2>
+            </div>
+            <div className="mt-5 overflow-hidden rounded-[1.75rem] border border-neutral-200 bg-black dark:border-neutral-800">
+              <video ref={scannerVideoRef} className="aspect-square w-full object-cover" muted playsInline />
+            </div>
+            <p className="mt-4 text-sm text-neutral-600 dark:text-neutral-400">{scannerMessage}</p>
+            <div className="mt-5 grid grid-cols-2 gap-3">
+              <button
+                onClick={() => setSendMode("keyboard")}
+                className="inline-flex items-center justify-center gap-2 rounded-[1.5rem] bg-neutral-950 px-4 py-4 text-sm font-semibold text-white transition hover:bg-neutral-800 dark:bg-white dark:text-black dark:hover:bg-neutral-200"
+              >
+                <Keyboard className="h-4 w-4" />
+                Keyboard
+              </button>
+              <button
+                onClick={() => galleryInputRef.current?.click()}
+                className="inline-flex items-center justify-center gap-2 rounded-[1.5rem] border border-neutral-200 bg-neutral-100 px-4 py-4 text-sm font-semibold text-neutral-950 transition hover:bg-neutral-200 dark:border-neutral-800 dark:bg-neutral-900 dark:text-white dark:hover:bg-neutral-800"
+              >
+                <Image className="h-4 w-4" />
+                Gallery
+              </button>
+            </div>
             <input
-              id="send-recipient"
-              type="text"
-              placeholder="xxxx....."
-              disabled={Boolean(selectedContact)}
-              className="mt-2 w-full rounded-[1.5rem] border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 px-4 py-4 text-base text-neutral-950 dark:text-white focus:border-neutral-400 focus:outline-none disabled:bg-neutral-100 dark:disabled:bg-neutral-900 disabled:text-neutral-500"
-              value={recipientInput}
-              onChange={(event) => handleRecipientChange(event.target.value)}
+              ref={galleryInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(event) => void handleGallerySelection(event)}
             />
           </div>
-          <div className="mt-4">
-            <label htmlFor="send-amount" className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
-              Amount (zen)
-            </label>
-            <input
-              id="send-amount"
-              type="text"
-              inputMode="decimal"
-              placeholder="0.0"
-              disabled={qrAmountLocked}
-              className="mt-2 w-full rounded-[1.5rem] border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 px-4 py-4 text-base text-neutral-950 dark:text-white focus:border-neutral-400 focus:outline-none disabled:bg-neutral-100 dark:bg-neutral-800 disabled:text-neutral-500"
-              value={amountZen}
-              onChange={(event) => setAmountZen(event.target.value)}
-            />
-            {qrAmountLocked && <div className="mt-2 text-sm text-neutral-500 dark:text-neutral-400">Amount set by request</div>}
+        ) : (
+          <div className="mt-5 rounded-[2rem] border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 p-5 shadow-sm">
+            <h2 className="text-xl font-semibold text-neutral-950 dark:text-white">Send Zen</h2>
+            <div className="mt-5">
+              {selectedContact ? (
+                <>
+                  <div className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
+                    Address: <span className="font-semibold text-neutral-950 dark:text-white">{selectedContact.name}</span>
+                  </div>
+                  <div className="mt-2 rounded-[1.5rem] border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900 px-4 py-4 font-mono text-base text-neutral-500 dark:text-neutral-400">
+                    {truncateAddress(recipientInput)}
+                  </div>
+                </>
+              ) : (
+                <>
+                  <label htmlFor="send-recipient" className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
+                    Address
+                  </label>
+                  <div className="relative mt-2">
+                  <input
+                    id="send-recipient"
+                    type="text"
+                    placeholder="xxxx....."
+                    disabled={qrRecipientLocked}
+                    className="w-full rounded-[1.5rem] border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 px-4 py-4 pr-12 text-base text-neutral-950 dark:text-white focus:border-neutral-400 focus:outline-none disabled:bg-neutral-100 dark:disabled:bg-neutral-900 disabled:text-neutral-500"
+                    value={qrRecipientLocked ? truncateAddress(recipientInput) : recipientInput}
+                    onChange={(event) => handleRecipientChange(event.target.value)}
+                  />
+                  {qrRecipientLocked && (
+                    <Lock className="pointer-events-none absolute right-4 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400 dark:text-neutral-500" />
+                  )}
+                  </div>
+                </>
+              )}
+            </div>
+            <div className="mt-4">
+              <label htmlFor="send-amount" className="text-sm font-medium text-neutral-700 dark:text-neutral-300">
+                Amount (zen)
+              </label>
+              <div className="relative mt-2">
+                <input
+                  id="send-amount"
+                  type="text"
+                  inputMode="decimal"
+                  placeholder="0.0"
+                  disabled={qrAmountLocked}
+                  className="w-full rounded-[1.5rem] border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 px-4 py-4 pr-12 text-base text-neutral-950 dark:text-white focus:border-neutral-400 focus:outline-none disabled:bg-neutral-100 dark:bg-neutral-800 disabled:text-neutral-500"
+                  value={amountZen}
+                  onChange={(event) => setAmountZen(event.target.value)}
+                />
+                {qrAmountLocked && (
+                  <Lock className="pointer-events-none absolute right-4 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-400 dark:text-neutral-500" />
+                )}
+              </div>
+            </div>
+            <button
+              disabled={isSending}
+              onClick={() => void send()}
+              className="mt-6 w-full rounded-[1.75rem] bg-neutral-950 px-5 py-4 border border-neutral-100 text-base font-semibold text-white transition hover:bg-neutral-800 disabled:bg-neutral-300"
+            >
+              {isSending ? "Sending..." : "Send Transaction"}
+            </button>
           </div>
-          <button
-            disabled={isSending}
-            onClick={() => void send()}
-            className="mt-6 w-full rounded-[1.75rem] bg-neutral-950 px-5 py-4 border border-neutral-100 text-base font-semibold text-white transition hover:bg-neutral-800 disabled:bg-neutral-300"
-          >
-            {isSending ? "Sending..." : "Send Transaction"}
-          </button>
+        )}
+      </div>
+    );
+  }
+
+  function renderLogoutConfirmation() {
+    if (!isLogoutConfirmOpen) return null;
+
+    return (
+      <div className="absolute inset-0 z-[70] flex items-center justify-center bg-black/60 px-6">
+        <div className="w-full max-w-[320px] rounded-[2rem] bg-white p-6 shadow-2xl animate-in zoom-in-95 duration-200 dark:bg-neutral-900">
+          <h2 className="text-center text-xl font-bold text-neutral-950 dark:text-white">Do you want to Logout?</h2>
+          <div className="mt-8 grid grid-cols-2 gap-3">
+            <button
+              onClick={() => setIsLogoutConfirmOpen(false)}
+              disabled={isLoggingOut}
+              className="rounded-[1.25rem] bg-neutral-100 py-4 text-sm font-bold text-neutral-950 transition active:scale-95 disabled:opacity-50 dark:bg-neutral-800 dark:text-white"
+            >
+              No
+            </button>
+            <button
+              onClick={() => void handleLogout()}
+              disabled={isLoggingOut}
+              className="rounded-[1.25rem] bg-red-600 py-4 text-sm font-bold text-white transition active:scale-95 disabled:opacity-50"
+            >
+              {isLoggingOut ? "..." : "Yes"}
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -1954,7 +2429,7 @@ function App() {
             </SwipeableBanner>
           )}
 
-          <div className="flex-1 flex flex-col overflow-y-auto">
+          <div ref={contentScrollRef} className="flex-1 flex flex-col overflow-y-auto">
             {view === "onboarding" && renderOnboarding()}
             {view === "create-backup" && renderCreateBackup()}
             {view === "import" && renderImport()}
@@ -1973,6 +2448,7 @@ function App() {
         {readyView && renderBottomTabs()}
         {isAddContactOpen && renderContactModal()}
         {deletingContact && renderDeleteConfirmation()}
+        {readyView && renderLogoutConfirmation()}
 
         {showSplash && <Splash theme={theme} onComplete={() => setShowSplash(false)} />}
       </div>

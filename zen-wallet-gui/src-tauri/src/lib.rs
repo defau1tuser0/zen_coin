@@ -117,10 +117,17 @@ async fn get_node_address(state: tauri::State<'_, AppState>) -> Result<String, S
     Ok(state.wallet.get_node_address().await)
 }
 
+#[tauri::command]
+async fn logout_wallet(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    state.wallet.logout().await
+}
+
 // ---------------- RUN ----------------
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_deep_link::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let base_path = app.path().app_data_dir().ok();
@@ -148,7 +155,8 @@ pub fn run() {
             set_window_protection,
             get_transaction_history,
             update_node_address,
-            get_node_address
+            get_node_address,
+            logout_wallet
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

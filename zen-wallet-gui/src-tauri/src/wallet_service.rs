@@ -1,3 +1,4 @@
+use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH, Duration};
@@ -10,6 +11,8 @@ use zen_coin_lib::network::Message;
 use zen_coin_lib::sha256::Hash;
 use zen_coin_lib::wallet::Wallet;
 use zen_coin_lib::wallet_config::{ReceivedHistoryRecord, SentHistoryRecord, WalletConfig};
+
+const DEFAULT_NODE_ADDRESS: &str = "100.73.83.9:9000";
 
 #[derive(serde::Serialize)]
 pub enum WalletStatus {
@@ -145,13 +148,10 @@ impl WalletService {
         let mut config = wallet.config.write().await;
 
         let new_addr = if address.trim().is_empty() {
-            #[cfg(target_os = "android")]
-            { "10.0.2.2:9000".to_string() }
-            #[cfg(not(target_os = "android"))]
-            { "127.0.0.1:9000".to_string() }
+            DEFAULT_NODE_ADDRESS.to_string()
         } else {
             if !address.contains(':') {
-                return Err("Address must include a port (e.g. 192.168.1.5:9000)".to_string());
+                return Err(format!("Address must include a port (e.g. {}).", DEFAULT_NODE_ADDRESS));
             }
             address.trim().to_string()
         };
@@ -178,10 +178,7 @@ impl WalletService {
             let config = wallet.config.read().await;
             config.default_node.clone()
         } else {
-            #[cfg(target_os = "android")]
-            { "10.0.2.2:9000".to_string() }
-            #[cfg(not(target_os = "android"))]
-            { "127.0.0.1:9000".to_string() }
+            DEFAULT_NODE_ADDRESS.to_string()
         }
     }
 
@@ -195,19 +192,9 @@ impl WalletService {
                 addrs_to_try.push(node);
             }
 
-            #[cfg(target_os = "android")]
-            {
-                let android_default = "10.0.2.2:9000".to_string();
-                if !addrs_to_try.contains(&android_default) {
-                    addrs_to_try.push(android_default);
-                }
-            }
-            #[cfg(not(target_os = "android"))]
-            {
-                let desktop_default = "127.0.0.1:9000".to_string();
-                if !addrs_to_try.contains(&desktop_default) {
-                    addrs_to_try.push(desktop_default);
-                }
+            let default_addr = DEFAULT_NODE_ADDRESS.to_string();
+            if !addrs_to_try.contains(&default_addr) {
+                addrs_to_try.push(default_addr);
             }
 
             let mut last_error = String::new();
@@ -358,6 +345,26 @@ impl WalletService {
     pub async fn add_contact(&self, address: String) -> Result<(), String> {
         let _ = zen_coin_lib::sha256::Hash::from_hex(&address)
             .map_err(|e| format!("Invalid address: {}", e))?;
+        Ok(())
+    }
+
+    pub async fn logout(&self) -> Result<(), String> {
+        let profile_path = self.get_profile_path();
+
+        {
+            let mut wallet_lock = self.wallet.lock().await;
+            *wallet_lock = None;
+        }
+
+        {
+            let mut stream_lock = self.stream.lock().await;
+            *stream_lock = None;
+        }
+
+        if profile_path.exists() {
+            fs::remove_file(profile_path).map_err(|e| e.to_string())?;
+        }
+
         Ok(())
     }
 
