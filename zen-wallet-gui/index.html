@@ -2,7 +2,10 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
     <title>Zen Wallet</title>
     <script>
       // Immediately set background color and theme to prevent flash
@@ -23,6 +26,7 @@
         margin: 0;
         overflow: hidden;
         background-color: #ffffff; /* Fallback */
+        touch-action: manipulation;
       }
       .dark body {
         background-color: #000000;
@@ -30,6 +34,7 @@
       #root {
         height: 100vh;
         width: 100vw;
+        touch-action: manipulation;
       }
     </style>
   </head>

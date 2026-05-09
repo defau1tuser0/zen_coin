@@ -76,9 +76,10 @@ async fn refresh_balance(state: tauri::State<'_, AppState>) -> Result<u64, Strin
 async fn send_tx(
     recipient: String,
     amount: u64,
+    wallet_pin: String,
     state: tauri::State<'_, AppState>,
 ) -> Result<(), String> {
-    state.wallet.send_transaction(recipient, amount).await
+    state.wallet.send_transaction(recipient, amount, wallet_pin).await
 }
 
 #[tauri::command]
@@ -118,8 +119,8 @@ async fn get_node_address(state: tauri::State<'_, AppState>) -> Result<String, S
 }
 
 #[tauri::command]
-async fn logout_wallet(state: tauri::State<'_, AppState>) -> Result<(), String> {
-    state.wallet.logout().await
+async fn logout_wallet(pin: String, state: tauri::State<'_, AppState>) -> Result<(), String> {
+    state.wallet.logout(pin).await
 }
 
 // ---------------- RUN ----------------

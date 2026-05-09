@@ -313,6 +313,9 @@ function App() {
   const [nextPinConfirm, setNextPinConfirm] = useState("");
   const [pinFeedback, setPinFeedback] = useState("");
   const [statusMessage, setStatusMessage] = useState("");
+  const [sendPinInput, setSendPinInput] = useState("");
+  const [sendPinError, setSendPinError] = useState("");
+  const [isSendPinConfirmOpen, setIsSendPinConfirmOpen] = useState(false);
   const [recipientInput, setRecipientInput] = useState("");
   const [amountZen, setAmountZen] = useState("");
   const [qrRecipientLocked, setQrRecipientLocked] = useState(false);
@@ -336,6 +339,9 @@ function App() {
   const [isAddContactOpen, setIsAddContactOpen] = useState(false);
   const [deletingContact, setDeletingContact] = useState<Contact | null>(null);
   const [isLogoutConfirmOpen, setIsLogoutConfirmOpen] = useState(false);
+  const [isLogoutPinOpen, setIsLogoutPinOpen] = useState(false);
+  const [logoutPinInput, setLogoutPinInput] = useState("");
+  const [logoutPinError, setLogoutPinError] = useState("");
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [contactModalMode, setContactModalMode] = useState<ContactModalMode>("add");
   const [editingContactKey, setEditingContactKey] = useState("");
@@ -346,8 +352,8 @@ function App() {
   const [selectedContact, setSelectedContact] = useState<Contact | null>(null);
 
   const [theme, setTheme] = useState<"light" | "dark">(() => {
-    if (typeof window === "undefined") return "dark";
-    return (localStorage.getItem("zen-theme") as "light" | "dark") || "dark";
+    if (typeof window === "undefined") return "light";
+    return (localStorage.getItem("zen-theme") as "light" | "dark") || "light";
   });
 
   const [mnemonicPin, setMnemonicPin] = useState("");
@@ -794,10 +800,17 @@ function App() {
   }
 
   async function handleLogout() {
+    setIsLogoutConfirmOpen(false);
+    setLogoutPinInput("");
+    setLogoutPinError("");
+    setIsLogoutPinOpen(true);
+  }
+
+  async function completeLogout() {
     setIsLoggingOut(true);
 
     try {
-      await invoke("logout_wallet");
+      await invoke("logout_wallet", { pin: logoutPinInput });
       clearLocalContacts();
       setAddress("");
       setBalance(0);
@@ -812,6 +825,8 @@ function App() {
       setNextPinConfirm("");
       setPinFeedback("");
       setStatusMessage("");
+      setSendPinInput("");
+      setIsSendPinConfirmOpen(false);
       setRecipientInput("");
       setAmountZen("");
       setQrRecipientLocked(false);
@@ -831,6 +846,9 @@ function App() {
       setIsAddContactOpen(false);
       setDeletingContact(null);
       setIsLogoutConfirmOpen(false);
+      setIsLogoutPinOpen(false);
+      setLogoutPinInput("");
+      setLogoutPinError("");
       setContactModalMode("add");
       setEditingContactKey("");
       setContactName("");
@@ -852,7 +870,7 @@ function App() {
       setView("onboarding");
       setActiveTab("home");
     } catch (error) {
-      setErrorMessage(String(error));
+      setLogoutPinError(String(error));
     } finally {
       setIsLoggingOut(false);
     }
@@ -890,6 +908,10 @@ function App() {
     }
     if (mnemonicPin !== mnemonicPinConfirm) {
       setErrorMessage("Mnemonic PINs do not match.");
+      return;
+    }
+    if (mnemonicPin === setupPin) {
+      setErrorMessage("Mnemonic PIN must be different from wallet PIN.");
       return;
     }
 
@@ -1152,15 +1174,33 @@ function App() {
       const recipient = parsedRequest?.address ?? recipientInput;
       const amount = parseZenToZ(amountZen);
 
-      await invoke("send_tx", { recipient, amount });
+      await invoke("send_tx", { recipient, amount, walletPin: sendPinInput });
+      setSendPinInput("");
+      setSendPinError("");
+      setIsSendPinConfirmOpen(false);
       resetReadyNavigation("home");
       await refresh();
       await loadTransactionHistory();
     } catch (error) {
-      setErrorMessage(String(error));
+      const message = String(error);
+      if (message.includes("Invalid wallet PIN")) {
+        setSendPinError("Invalid wallet PIN. Re-enter it.");
+        return;
+      }
+
+      setSendPinInput("");
+      setSendPinError("");
+      setIsSendPinConfirmOpen(false);
+      setErrorMessage(message);
     } finally {
       setIsSending(false);
     }
+  }
+
+  function promptSendConfirmation() {
+    setSendPinInput("");
+    setSendPinError("");
+    setIsSendPinConfirmOpen(true);
   }
 
   const receiveQrValue = receiveAmountZen
@@ -1204,8 +1244,8 @@ function App() {
                 <div className="flex flex-wrap gap-2">
                   {authenticatedMnemonic.split(" ").map((word, index) => (
                     <div key={index} className="flex gap-1.5 rounded-lg bg-white dark:bg-neutral-950 px-2 py-1 border border-neutral-200 dark:border-neutral-800">
-                      <span className="text-neutral-400">{index + 1}.</span>
-                      <span className="font-semibold">{word}</span>
+                      <span className="text-neutral-400 dark:text-cyan-400">{index + 1}.</span>
+                      <span className="font-semibold dark:text-green-400">{word}</span>
                     </div>
                   ))}
                 </div>
@@ -1463,8 +1503,8 @@ function App() {
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
             {mnemonic.split(" ").map((word, index) => (
               <div key={`${word}-${index}`} className="rounded-2xl bg-white dark:bg-neutral-950 px-3 py-2 text-left shadow-sm">
-                <div className="text-xs text-amber-500">{index + 1}</div>
-                <div className="font-mono text-sm font-semibold text-amber-950">{word}</div>
+                <div className="text-xs text-amber-500 dark:text-cyan-400">{index + 1}</div>
+                <div className="font-mono text-sm font-semibold text-amber-950 dark:text-green-400">{word}</div>
               </div>
             ))}
           </div>
@@ -1568,8 +1608,8 @@ function App() {
             </h3>
             <p className="mt-1 text-xs text-emerald-700">
               {isStep1
-                ? "Used for daily tasks like unlocking your wallet and sending transactions."
-                : "Used ONLY for accessing your 12-word recovery phrase. Keep this extra secure!"}
+                ? "Used for daily tasks like unlocking your wallet and sending transactions. This is different from your mnemonic PIN."
+                : "Used ONLY for accessing your 12-word recovery phrase. Keep this extra secure. You cannot change the mnemonic PIN later."}
             </p>
           </div>
 
@@ -2311,13 +2351,61 @@ function App() {
             </div>
             <button
               disabled={isSending}
-              onClick={() => void send()}
+              onClick={promptSendConfirmation}
               className="mt-6 w-full rounded-[1.75rem] bg-neutral-950 px-5 py-4 border border-neutral-100 text-base font-semibold text-white transition hover:bg-neutral-800 disabled:bg-neutral-300"
             >
               {isSending ? "Sending..." : "Send Transaction"}
             </button>
           </div>
         )}
+      </div>
+    );
+  }
+
+  function renderSendPinConfirmation() {
+    if (!isSendPinConfirmOpen) return null;
+
+    return (
+      <div className="absolute inset-0 z-[70] flex items-center justify-center bg-black/60 px-6">
+        <div className="w-full max-w-[320px] rounded-[2rem] bg-white p-6 shadow-2xl animate-in zoom-in-95 duration-200 dark:bg-neutral-900">
+          <h2 className="text-center text-xl font-bold text-neutral-950 dark:text-white">Enter Wallet PIN</h2>
+          <p className="mt-2 text-center text-sm text-neutral-500 dark:text-neutral-400">Confirm this transaction with your wallet PIN.</p>
+          <input
+            type="password"
+            inputMode="numeric"
+            maxLength={PIN_LENGTH}
+            className="mt-6 w-full rounded-[1.5rem] border border-neutral-200 bg-white px-4 py-4 text-center text-2xl tracking-[0.8em] text-neutral-950 focus:border-neutral-400 focus:outline-none dark:border-neutral-800 dark:bg-neutral-950 dark:text-white"
+            placeholder="******"
+            value={sendPinInput}
+            onChange={(event) => {
+              setSendPinInput(normalizePinInput(event.target.value));
+              if (sendPinError) {
+                setSendPinError("");
+              }
+            }}
+          />
+          {sendPinError && <div className="mt-3 text-center text-sm font-medium text-red-600 dark:text-red-400">{sendPinError}</div>}
+          <div className="mt-6 grid grid-cols-2 gap-3">
+            <button
+              onClick={() => {
+                setIsSendPinConfirmOpen(false);
+                setSendPinInput("");
+                setSendPinError("");
+              }}
+              disabled={isSending}
+              className="rounded-[1.25rem] bg-neutral-100 py-4 text-sm font-bold text-neutral-950 transition active:scale-95 disabled:opacity-50 dark:bg-neutral-800 dark:text-white"
+            >
+              Cancel
+            </button>
+            <button
+              onClick={() => void send()}
+              disabled={!isValidPin(sendPinInput) || isSending}
+              className="rounded-[1.25rem] bg-neutral-950 py-4 text-sm font-bold text-white transition active:scale-95 disabled:opacity-50 dark:bg-white dark:text-black"
+            >
+              {isSending ? "..." : "Confirm"}
+            </button>
+          </div>
+        </div>
       </div>
     );
   }
@@ -2343,6 +2431,58 @@ function App() {
               className="rounded-[1.25rem] bg-red-600 py-4 text-sm font-bold text-white transition active:scale-95 disabled:opacity-50"
             >
               {isLoggingOut ? "..." : "Yes"}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  function renderLogoutPinConfirmation() {
+    if (!isLogoutPinOpen) return null;
+
+    return (
+      <div className="absolute inset-0 z-[70] flex items-center justify-center bg-black/60 px-6">
+        <div className="w-full max-w-[320px] rounded-[2rem] bg-white p-6 shadow-2xl animate-in zoom-in-95 duration-200 dark:bg-neutral-900">
+          <h2 className="text-center text-xl font-bold text-neutral-950 dark:text-white">Confirm Logout</h2>
+          <p className="mt-2 text-center text-sm text-neutral-500 dark:text-neutral-400">Enter your wallet PIN to logout.</p>
+          <input
+            type="password"
+            inputMode="numeric"
+            maxLength={PIN_LENGTH}
+            className="mt-6 w-full rounded-[1.5rem] border border-neutral-200 bg-white px-4 py-4 text-center text-2xl tracking-[0.8em] text-neutral-950 focus:border-neutral-400 focus:outline-none dark:border-neutral-800 dark:bg-neutral-950 dark:text-white"
+            placeholder="******"
+            value={logoutPinInput}
+            onChange={(event) => {
+              setLogoutPinInput(normalizePinInput(event.target.value));
+              if (logoutPinError) {
+                setLogoutPinError("");
+              }
+            }}
+          />
+          {logoutPinError && (
+            <div className="mt-3 text-center text-sm font-medium text-red-600 dark:text-red-400">
+              {logoutPinError}
+            </div>
+          )}
+          <div className="mt-6 grid grid-cols-2 gap-3">
+            <button
+              onClick={() => {
+                setIsLogoutPinOpen(false);
+                setLogoutPinInput("");
+                setLogoutPinError("");
+              }}
+              disabled={isLoggingOut}
+              className="rounded-[1.25rem] bg-neutral-100 py-4 text-sm font-bold text-neutral-950 transition active:scale-95 disabled:opacity-50 dark:bg-neutral-800 dark:text-white"
+            >
+              Cancel
+            </button>
+            <button
+              onClick={() => void completeLogout()}
+              disabled={!isValidPin(logoutPinInput) || isLoggingOut}
+              className="rounded-[1.25rem] bg-red-600 py-4 text-sm font-bold text-white transition active:scale-95 disabled:opacity-50"
+            >
+              {isLoggingOut ? "..." : "Confirm"}
             </button>
           </div>
         </div>
@@ -2448,7 +2588,9 @@ function App() {
         {readyView && renderBottomTabs()}
         {isAddContactOpen && renderContactModal()}
         {deletingContact && renderDeleteConfirmation()}
+        {readyView && renderSendPinConfirmation()}
         {readyView && renderLogoutConfirmation()}
+        {readyView && renderLogoutPinConfirmation()}
 
         {showSplash && <Splash theme={theme} onComplete={() => setShowSplash(false)} />}
       </div>

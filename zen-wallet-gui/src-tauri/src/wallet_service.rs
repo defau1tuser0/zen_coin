@@ -97,6 +97,9 @@ impl WalletService {
         }
         validate_pin(&wallet_pin)?;
         validate_pin(&mnemonic_pin)?;
+        if wallet_pin == mnemonic_pin {
+            return Err("Mnemonic PIN must be different from wallet PIN".to_string());
+        }
 
         let m_opt = if mnemonic.is_empty() {
             None
@@ -273,10 +276,17 @@ impl WalletService {
         self.sync_received_history(wallet).await
     }
 
-    pub async fn send_transaction(&self, recipient_str: String, amount: u64) -> Result<(), String> {
+    pub async fn send_transaction(&self, recipient_str: String, amount: u64, wallet_pin: String) -> Result<(), String> {
         let (tx, tx_id, config_node) = {
             let wallet_lock = self.wallet.lock().await;
             let wallet = wallet_lock.as_ref().ok_or("Wallet locked")?;
+
+            {
+                let config = wallet.config.read().await;
+                if !config.wallet_pin_hash.is_empty() && config.wallet_pin_hash != hash_pin(&wallet_pin) {
+                    return Err("Invalid wallet PIN".to_string());
+                }
+            }
 
             let recipient_hash = if let Ok(hash) = Hash::from_hex(&recipient_str) {
                 hash
@@ -348,8 +358,18 @@ impl WalletService {
         Ok(())
     }
 
-    pub async fn logout(&self) -> Result<(), String> {
+    pub async fn logout(&self, pin: String) -> Result<(), String> {
         let profile_path = self.get_profile_path();
+
+        {
+            let wallet_lock = self.wallet.lock().await;
+            let wallet = wallet_lock.as_ref().ok_or("Wallet locked")?;
+            let config = wallet.config.read().await;
+
+            if !config.wallet_pin_hash.is_empty() && config.wallet_pin_hash != hash_pin(&pin) {
+                return Err("Invalid wallet PIN".to_string());
+            }
+        }
 
         {
             let mut wallet_lock = self.wallet.lock().await;
