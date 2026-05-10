@@ -7,6 +7,7 @@ import QrScanner from "qr-scanner";
 import { QRCodeCanvas } from "qrcode.react";
 import {
   ArrowLeft,
+  Camera,
   Check,
   Clock3,
   Copy,
@@ -71,6 +72,7 @@ type SendMode = "scanner" | "keyboard";
 
 const ZEN_MULTIPLIER = 100_000_000;
 const CONTACTS_STORAGE_KEY = "zen-wallet-contacts";
+const PROFILE_IMAGE_STORAGE_KEY = "zen-wallet-profile-image";
 const DISPLAY_NAME_LIMIT = 20;
 const ADDRESS_LENGTH = 64;
 const PIN_LENGTH = 6;
@@ -354,6 +356,11 @@ function App() {
   const [isAddressEditable, setIsAddressEditable] = useState(true);
   const [selectedContact, setSelectedContact] = useState<Contact | null>(null);
 
+  const [profileImage, setProfileImage] = useState<string | null>(() => {
+    if (typeof window === "undefined") return null;
+    return localStorage.getItem(PROFILE_IMAGE_STORAGE_KEY) || null;
+  });
+
   const [theme, setTheme] = useState<"light" | "dark">(() => {
     if (typeof window === "undefined") return "light";
     return (localStorage.getItem("zen-theme") as "light" | "dark") || "light";
@@ -375,6 +382,7 @@ function App() {
 
   const scannerVideoRef = useRef<HTMLVideoElement | null>(null);
   const galleryInputRef = useRef<HTMLInputElement | null>(null);
+  const profileImageInputRef = useRef<HTMLInputElement | null>(null);
   const qrScannerRef = useRef<QrScanner | null>(null);
   const notificationPermissionRequestedRef = useRef(false);
   const contentScrollRef = useRef<HTMLDivElement | null>(null);
@@ -906,6 +914,10 @@ function App() {
       setContactError("");
       setIsAddressEditable(true);
       setSelectedContact(null);
+      setProfileImage(null);
+      if (typeof window !== "undefined") {
+        localStorage.removeItem(PROFILE_IMAGE_STORAGE_KEY);
+      }
       setMnemonicPin("");
       setMnemonicPinConfirm("");
       setPinSetupStep(1);
@@ -1076,6 +1088,51 @@ function App() {
     } finally {
       event.target.value = "";
     }
+  }
+
+  function handleProfileImageUpload(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      const img = new window.Image();
+      img.onload = () => {
+        const canvas = document.createElement("canvas");
+        const MAX_SIZE = 200;
+        let width = img.width;
+        let height = img.height;
+
+        if (width > height) {
+          if (width > MAX_SIZE) {
+            height *= MAX_SIZE / width;
+            width = MAX_SIZE;
+          }
+        } else {
+          if (height > MAX_SIZE) {
+            width *= MAX_SIZE / height;
+            height = MAX_SIZE;
+          }
+        }
+
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, width, height);
+          const dataUrl = canvas.toDataURL("image/jpeg", 0.8);
+          setProfileImage(dataUrl);
+          if (typeof window !== "undefined") {
+            localStorage.setItem(PROFILE_IMAGE_STORAGE_KEY, dataUrl);
+          }
+        }
+      };
+      if (typeof e.target?.result === "string") {
+        img.src = e.target.result;
+      }
+    };
+    reader.readAsDataURL(file);
+    event.target.value = "";
   }
 
   function handleReceiveAmountChange(value: string) {
@@ -1268,8 +1325,27 @@ function App() {
     return (
       <div className="flex flex-1 flex-col px-6 pb-8 pt-6">
         <div className="flex flex-col items-center justify-center py-4">
-          <div className="flex h-20 w-20 items-center justify-center rounded-full bg-neutral-100 dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100">
-            <UserRound className="h-10 w-10" />
+          <div className="relative">
+            <div className="flex h-20 w-20 overflow-hidden items-center justify-center rounded-full bg-neutral-100 dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100">
+              {profileImage ? (
+                <img src={profileImage} alt="Profile" className="h-full w-full object-cover" />
+              ) : (
+                <UserRound className="h-10 w-10" />
+              )}
+            </div>
+            <button
+              onClick={() => profileImageInputRef.current?.click()}
+              className="absolute bottom-0 right-0 flex h-6 w-6 items-center justify-center rounded-full bg-neutral-950 text-white dark:bg-white dark:text-neutral-950 shadow-sm transition hover:scale-105 active:scale-95"
+            >
+              <Camera className="h-3 w-3" />
+            </button>
+            <input
+              ref={profileImageInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(event) => void handleProfileImageUpload(event)}
+            />
           </div>
           <h2 className="mt-4 text-2xl font-semibold text-neutral-950 dark:text-white">{displayName || "Zen User"}</h2>
           <div className="mt-2 flex items-center gap-2 rounded-full bg-neutral-100 dark:bg-neutral-800 px-3 py-1.5 text-xs font-medium text-neutral-600 dark:text-neutral-400">
