@@ -150,7 +150,7 @@ function isPositiveAmount(value: string) {
 
 function truncateAddress(value: string) {
   if (value.length <= 22) return value;
-  return `${value.slice(0, 12)}...${value.slice(-10)}`;
+  return `${value.slice(0, 8)}...${value.slice(-8)}`;
 }
 
 function formatHistoryTimestamp(timestamp: number | null) {
@@ -2202,12 +2202,18 @@ function App() {
                         {isKnownContact ? <Users className="h-4 w-4" /> : <PlusCircle className="h-4 w-4" />}
                       </div>
                       <div className="min-w-0">
-                        <div className="truncate text-sm font-medium text-neutral-950 dark:text-white">
-                          {contactName ?? truncateAddress(entry.relatedAddress)}
+                        <div className="mb-0.5 text-xs text-neutral-500 dark:text-neutral-400">
+                          {directionIn ? "Received from" : "Sent to"}
                         </div>
-                        {contactName && (
-                          <div className="mt-1 font-mono text-xs text-neutral-500 dark:text-neutral-400">
-                            {truncateAddress(entry.relatedAddress)}
+                        {contactName ? (
+                          <div className="truncate text-sm font-medium text-neutral-950 dark:text-white">
+                            {contactName}
+                          </div>
+                        ) : (
+                          <div className={`font-medium text-neutral-950 dark:text-white transition-all duration-300 overflow-hidden ${
+                            isExpanded ? "max-h-[80px] text-[11px] break-all leading-relaxed" : "max-h-[20px] text-sm"
+                          }`}>
+                            {isExpanded ? entry.relatedAddress : truncateAddress(entry.relatedAddress)}
                           </div>
                         )}
                         <div className="mt-2 text-xs text-neutral-500 dark:text-neutral-400">{formatHistoryTimestamp(entry.timestamp)}</div>
@@ -2220,8 +2226,9 @@ function App() {
                   </button>
 
                   {isExpanded && (
-                    <div className="mt-1 flex gap-2 p-2 pt-0 animate-in fade-in slide-in-from-top-2 duration-200">
-                      <button
+                    <div className="mt-1 flex flex-col gap-2 p-2 pt-0 animate-in fade-in slide-in-from-top-2 duration-200">
+                      <div className="flex gap-2 w-full">
+                        <button
                         onClick={() => {
                           if (contact) {
                             openSendForContact(contact);
@@ -2253,6 +2260,7 @@ function App() {
                       >
                         {isKnownContact ? "Edit" : "Add"}
                       </button>
+                      </div>
                     </div>
                   )}
                 </div>

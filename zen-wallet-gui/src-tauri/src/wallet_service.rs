@@ -436,6 +436,48 @@ impl WalletService {
         Ok(history)
     }
 
+    async fn resolve_sender(&self, node_addr: &str, output_hash: &str) -> Result<String, String> {
+        let mut stream = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            tokio::net::TcpStream::connect(node_addr)
+        )
+        .await
+        .map_err(|_| format!("Connection timed out to {}", node_addr))?
+        .map_err(|e| e.to_string())?;
+
+        let msg = zen_coin_lib::network::Message::AskDifference(0);
+        msg.send_async(&mut stream).await.map_err(|e| e.to_string())?;
+
+        let response = zen_coin_lib::network::Message::receive_async(&mut stream).await.map_err(|e| e.to_string())?;
+        let height = match response {
+            zen_coin_lib::network::Message::Difference(count) => count as usize,
+            _ => return Err("Unexpected response for AskDifference".to_string()),
+        };
+
+        for i in (0..=height).rev() {
+            let req = zen_coin_lib::network::Message::FetchBlock(i);
+            req.send_async(&mut stream).await.map_err(|e| e.to_string())?;
+
+            let res = zen_coin_lib::network::Message::receive_async(&mut stream).await.map_err(|e| e.to_string())?;
+            match res {
+                zen_coin_lib::network::Message::NewBlock(block) => {
+                    for tx in block.transactions {
+                        if tx.outputs.iter().any(|o| o.hash().to_string() == output_hash) {
+                            if tx.inputs.is_empty() {
+                                return Ok("Coinbase Reward".to_string());
+                            } else {
+                                return Ok(tx.inputs[0].public_key.to_address());
+                            }
+                        }
+                    }
+                },
+                _ => break,
+            }
+        }
+        
+        Err("Sender not found in blockchain".to_string())
+    }
+
     async fn sync_received_history(&self, wallet: &Wallet) -> Result<(), String> {
         let current_utxos = {
             let state = wallet.state.read().await;
@@ -474,10 +516,12 @@ impl WalletService {
                 continue;
             }
 
+            let sender_address = self.resolve_sender(&config.default_node, &output_hash).await.unwrap_or(address);
+
             config.received_history.push(ReceivedHistoryRecord {
                 tx_id: output_hash,
                 amount: utxo.value,
-                related_address: address,
+                related_address: sender_address,
                 timestamp: Some(current_unix_timestamp()),
             });
             changed = true;
@@ -533,10 +577,12 @@ impl WalletService {
                 continue;
             }
 
+            let sender_address = self.resolve_sender(&config.default_node, &output_hash).await.unwrap_or(address);
+
             config.received_history.push(ReceivedHistoryRecord {
                 tx_id: output_hash,
                 amount: utxo.value,
-                related_address: address,
+                related_address: sender_address,
                 timestamp: Some(current_unix_timestamp()),
             });
             changed = true;
