@@ -2006,7 +2006,7 @@ function App() {
                   <input
                     id="contact-address"
                     type="text"
-                    placeholder="Paste address"
+                    placeholder="Enter address"
                     className="mt-1.5 w-full bg-neutral-50 dark:bg-neutral-800 border-2 border-transparent focus:border-neutral-950 dark:focus:border-white rounded-2xl px-4 py-3 text-base font-semibold text-neutral-950 dark:text-white placeholder:text-neutral-300 dark:placeholder:text-neutral-600 focus:outline-none transition-all"
                     value={contactAddress}
                     onChange={(event) => setContactAddress(event.target.value)}
