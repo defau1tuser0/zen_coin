@@ -304,7 +304,7 @@ function App() {
   const [view, setView] = useState<View>("unlock");
   const [activeTab, setActiveTab] = useState<ReadyTab>("home");
   const [isMenuOpen, setIsMenuOpen] = useState(false);
-  const [address, setAddress] = useState("");
+  const [address, setAddress] = useState(() => (typeof window !== "undefined" ? localStorage.getItem("zen-wallet-address") || "" : ""));
   const [balance, setBalance] = useState(0);
   const [mnemonic, setMnemonic] = useState("");
   const [walletDisplayName, setWalletDisplayName] = useState("");
@@ -369,12 +369,12 @@ function App() {
   const [mnemonicPin, setMnemonicPin] = useState("");
   const [mnemonicPinConfirm, setMnemonicPinConfirm] = useState("");
   const [pinSetupStep, setPinSetupStep] = useState<1 | 2>(1);
-  const [displayName, setDisplayName] = useState("");
+  const [displayName, setDisplayName] = useState(() => (typeof window !== "undefined" ? localStorage.getItem("zen-wallet-display-name") || "" : ""));
   const [mnemonicPinInput, setMnemonicPinInput] = useState("");
   const [authenticatedMnemonic, setAuthenticatedMnemonic] = useState("");
   const [isMnemonicLoading, setIsMnemonicLoading] = useState(false);
 
-  const [nodeAddress, setNodeAddress] = useState("");
+  const [nodeAddress, setNodeAddress] = useState(() => (typeof window !== "undefined" ? localStorage.getItem("zen-wallet-node-address") || "" : ""));
   const [isNodeSettingsOpen, setIsNodeSettingsOpen] = useState(false);
   const [isUpdatingNode, setIsUpdatingNode] = useState(false);
   const [pendingDeepLink, setPendingDeepLink] = useState<string | null>(null);
@@ -628,16 +628,33 @@ function App() {
 
   async function loadWallet() {
     try {
+      // 1. Get offline-safe data first
       const addr = await invoke<string>("get_address");
-      const bal = await invoke<number>("refresh_balance");
       const name = await invoke<string>("get_display_name");
       const node = await invoke<string>("get_node_address");
+      
       setAddress(addr);
-      setBalance(bal);
       setDisplayName(name);
       setNodeAddress(node);
-      // Clear error if loading successful
-      setErrorMessage("");
+      
+      // Persist to local storage for offline use
+      if (typeof window !== "undefined") {
+        localStorage.setItem("zen-wallet-address", addr);
+        localStorage.setItem("zen-wallet-display-name", name);
+        localStorage.setItem("zen-wallet-node-address", node);
+      }
+
+      // 2. Try to get online data (balance)
+      try {
+        const bal = await invoke<number>("refresh_balance");
+        setBalance(bal);
+        // Clear error only if EVERYTHING (including balance) succeeded
+        setErrorMessage("");
+      } catch (error) {
+        // If balance fails, it's usually connection. 
+        // We set error message but address/name/node are already set and visible.
+        setErrorMessage(String(error));
+      }
     } catch (error) {
       setErrorMessage(String(error));
     }
@@ -783,7 +800,8 @@ function App() {
       const nextHistory = await invoke<TransactionHistoryEntry[]>("get_transaction_history");
       setHistory(nextHistory);
     } catch (error) {
-      setErrorMessage(String(error));
+      // Just log history errors, don't break the UI
+      console.error("Failed to load history:", error);
     }
   }
 
