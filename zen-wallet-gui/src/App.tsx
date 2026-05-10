@@ -70,6 +70,7 @@ type SendMode = "scanner" | "keyboard";
 const ZEN_MULTIPLIER = 100_000_000;
 const CONTACTS_STORAGE_KEY = "zen-wallet-contacts";
 const DISPLAY_NAME_LIMIT = 20;
+const ADDRESS_LENGTH = 64;
 const PIN_LENGTH = 6;
 const DEFAULT_SCANNER_MESSAGE = "Point your camera at a Zen QR code.";
 const PULL_TRIGGER_DISTANCE = 72;
@@ -1112,6 +1113,11 @@ function App() {
       return;
     }
 
+    if (nextAddress.length !== ADDRESS_LENGTH) {
+      setContactError(`Address must be exactly ${ADDRESS_LENGTH} characters.`);
+      return;
+    }
+
     const duplicateName = contacts.some(
       (contact) =>
         contact.address !== editingContactKey && contact.name.toLowerCase() === nextName.toLowerCase(),
@@ -2003,14 +2009,22 @@ function App() {
                   Address
                 </label>
                 {isAddressEditable ? (
-                  <input
-                    id="contact-address"
-                    type="text"
-                    placeholder="Enter address"
-                    className="mt-1.5 w-full bg-neutral-50 dark:bg-neutral-800 border-2 border-transparent focus:border-neutral-950 dark:focus:border-white rounded-2xl px-4 py-3 text-base font-semibold text-neutral-950 dark:text-white placeholder:text-neutral-300 dark:placeholder:text-neutral-600 focus:outline-none transition-all"
-                    value={contactAddress}
-                    onChange={(event) => setContactAddress(event.target.value)}
-                  />
+                  <>
+                    <input
+                      id="contact-address"
+                      type="text"
+                      placeholder="Enter address"
+                      className="mt-1.5 w-full bg-neutral-50 dark:bg-neutral-800 border-2 border-transparent focus:border-neutral-950 dark:focus:border-white rounded-2xl px-4 py-3 text-base font-semibold text-neutral-950 dark:text-white placeholder:text-neutral-300 dark:placeholder:text-neutral-600 focus:outline-none transition-all"
+                      value={contactAddress}
+                      onChange={(event) => {
+                        setContactAddress(event.target.value.trim());
+                        if (contactError) setContactError("");
+                      }}
+                    />
+                    <div className="mt-2 text-right text-[10px] font-medium text-neutral-500 dark:text-neutral-400">
+                      {contactAddress.length}/{ADDRESS_LENGTH}
+                    </div>
+                  </>
                 ) : (
                   <div className="mt-1.5 flex items-center gap-3 bg-neutral-100 dark:bg-neutral-800/50 rounded-2xl px-4 py-3">
                     <p className="flex-1 truncate font-mono text-xs text-neutral-500 dark:text-neutral-400">
@@ -2038,7 +2052,7 @@ function App() {
             </button>
             <button
               onClick={handleSaveContact}
-              disabled={!contactName.trim() || !contactAddress.trim()}
+              disabled={!contactName.trim() || contactAddress.trim().length !== ADDRESS_LENGTH}
               className="rounded-2xl bg-neutral-950 dark:bg-white text-white dark:text-black py-3.5 text-sm font-bold transition active:scale-95 disabled:opacity-20"
             >
               {contactModalMode === "edit" ? "Update" : "Save"}
