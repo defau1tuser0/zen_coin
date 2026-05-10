@@ -2,15 +2,30 @@ mod wallet_service;
 
 use wallet_service::{TransactionHistoryEntry, WalletService, WalletStatus};
 
+use tauri_plugin_notification::NotificationExt;
 use std::sync::Arc;
 use tauri::Manager;
+
+#[derive(serde::Deserialize, serde::Serialize, Clone, Debug)]
+pub struct Contact {
+    name: String,
+    address: String,
+}
 
 // ---------------- STATE ----------------
 struct AppState {
     wallet: Arc<WalletService>,
+    contacts: Arc<tokio::sync::Mutex<Vec<Contact>>>,
 }
 
 // ---------------- COMMANDS ----------------
+#[tauri::command]
+async fn update_contacts(contacts: Vec<Contact>, state: tauri::State<'_, AppState>) -> Result<(), String> {
+    let mut lock = state.contacts.lock().await;
+    *lock = contacts;
+    Ok(())
+}
+
 #[tauri::command]
 async fn get_wallet_status(state: tauri::State<'_, AppState>) -> Result<WalletStatus, String> {
     Ok(state.wallet.get_status().await)
@@ -132,15 +147,83 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let base_path = app.path().app_data_dir().ok();
-            let wallet = WalletService::new(base_path);
+            let wallet = Arc::new(WalletService::new(base_path));
+            let contacts = Arc::new(tokio::sync::Mutex::new(Vec::<Contact>::new()));
             
+            let app_handle = app.handle().clone();
+            let wallet_clone = wallet.clone();
+            let contacts_clone = contacts.clone();
+
+            tauri::async_runtime::spawn(async move {
+                let mut known_txs: std::collections::HashSet<String> = std::collections::HashSet::new();
+                
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+                    
+                    let status = wallet_clone.get_status().await;
+                    if status != WalletStatus::Ready {
+                        if !known_txs.is_empty() {
+                            known_txs.clear();
+                        }
+                        continue;
+                    }
+
+                    // Poll UTXOs to ensure history sync finds new entries
+                    let _ = wallet_clone.fetch_utxos().await;
+
+                    let history = match wallet_clone.get_transaction_history().await {
+                        Ok(h) => h,
+                        Err(_) => continue,
+                    };
+
+                    if known_txs.is_empty() && !history.is_empty() {
+                        for entry in &history {
+                            known_txs.insert(entry.tx_id.clone());
+                        }
+                        continue;
+                    }
+
+                    for entry in &history {
+                        if !known_txs.contains(&entry.tx_id) {
+                            known_txs.insert(entry.tx_id.clone());
+                            
+                            let contacts_lock = contacts_clone.lock().await;
+                            let contact_name = contacts_lock.iter().find(|c| c.address == entry.related_address).map(|c| c.name.clone());
+                            
+                            let display_name = contact_name.unwrap_or_else(|| {
+                                if entry.related_address.len() > 16 {
+                                    format!("{}...{}", &entry.related_address[0..8], &entry.related_address[entry.related_address.len()-8..])
+                                } else {
+                                    entry.related_address.clone()
+                                }
+                            });
+
+                            let amount = entry.amount as f64 / 100_000_000.0;
+                            let body = if entry.direction == "in" {
+                                format!("Received {} Zen from {}", amount, display_name)
+                            } else {
+                                format!("Sent {} Zen to {}", amount, display_name)
+                            };
+
+                            let _ = app_handle.notification()
+                                .builder()
+                                .title(if entry.direction == "in" { "Zen Received" } else { "Zen Sent" })
+                                .body(body)
+                                .show();
+                        }
+                    }
+                }
+            });
+
             app.manage(AppState {
-                wallet: Arc::new(wallet),
+                wallet,
+                contacts,
             });
             
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            update_contacts,
             get_wallet_status,
             generate_mnemonic,
             import_wallet,

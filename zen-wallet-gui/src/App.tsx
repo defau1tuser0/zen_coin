@@ -1,7 +1,8 @@
 import { useEffect, useState, useLayoutEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrent as getCurrentDeepLinks, onOpenUrl } from "@tauri-apps/plugin-deep-link";
-import { isPermissionGranted, requestPermission } from "@tauri-apps/plugin-notification";
+import { isPermissionGranted, requestPermission, onAction } from "@tauri-apps/plugin-notification";
 import QrScanner from "qr-scanner";
 import { QRCodeCanvas } from "qrcode.react";
 import {
@@ -14,6 +15,7 @@ import {
   House,
   Lock,
   Menu,
+  Plus,
   PlusCircle,
   Download,
   RefreshCw,
@@ -369,6 +371,7 @@ function App() {
   const [isNodeSettingsOpen, setIsNodeSettingsOpen] = useState(false);
   const [isUpdatingNode, setIsUpdatingNode] = useState(false);
   const [pendingDeepLink, setPendingDeepLink] = useState<string | null>(null);
+  const [pendingHistoryRoute, setPendingHistoryRoute] = useState(false);
 
   const scannerVideoRef = useRef<HTMLVideoElement | null>(null);
   const galleryInputRef = useRef<HTMLInputElement | null>(null);
@@ -389,8 +392,54 @@ function App() {
   }, []);
 
   useEffect(() => {
+    let unlisten: any;
+    void (async () => {
+      try {
+        unlisten = await onAction(() => {
+          setPendingHistoryRoute(true);
+        });
+      } catch (e) {
+        console.error("Failed to setup notification action:", e);
+      }
+    })();
+    return () => {
+      if (unlisten && typeof unlisten === "function") unlisten();
+      else if (unlisten && typeof unlisten.unlisten === "function") void unlisten.unlisten();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (pendingHistoryRoute && isReadyWalletView(view)) {
+      setView("history");
+      setActiveTab("history");
+      setPendingHistoryRoute(false);
+      void loadTransactionHistory();
+    }
+  }, [pendingHistoryRoute, view]);
+
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    void (async () => {
+      try {
+        unlisten = await listen("refresh-history", () => {
+          if (isReadyWalletView(view)) {
+            void loadTransactionHistory();
+            void refresh();
+          }
+        });
+      } catch (e) {
+        console.error("Failed to setup refresh-history listener:", e);
+      }
+    })();
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, [view]);
+
+  useEffect(() => {
     if (typeof window === "undefined") return;
     localStorage.setItem(CONTACTS_STORAGE_KEY, JSON.stringify(contacts));
+    void invoke("update_contacts", { contacts }).catch(console.error);
   }, [contacts]);
 
   useEffect(() => {
@@ -1932,7 +1981,7 @@ function App() {
           className="absolute bottom-8 right-6 inline-flex h-14 w-14 items-center justify-center rounded-full bg-neutral-950 text-white shadow-lg transition hover:bg-neutral-800 dark:bg-white dark:text-black dark:hover:bg-neutral-200"
           aria-label="Add contact"
         >
-          <PlusCircle className="h-6 w-6" />
+          <Plus className="h-6 w-6" />
         </button>
       </div>
     );
@@ -2193,14 +2242,27 @@ function App() {
                     isExpanded ? "border-neutral-400 dark:border-neutral-600" : "hover:border-neutral-300 dark:hover:border-neutral-700"
                   }`}
                 >
-                  <button
+                  <div
                     onClick={() => setActiveHistoryTxId(isExpanded ? "" : entry.txId)}
-                    className="flex w-full items-start justify-between gap-4 p-5 text-left"
+                    className="flex w-full cursor-pointer items-start justify-between gap-4 p-5 text-left"
                   >
                     <div className="flex min-w-0 items-start gap-3">
-                      <div className={`mt-0.5 inline-flex h-9 w-9 items-center justify-center rounded-full ${isKnownContact ? "bg-blue-50 text-blue-600 dark:bg-blue-900/20 dark:text-blue-400" : "bg-red-50 text-red-600 dark:bg-red-900/20 dark:text-red-400"}`}>
-                        {isKnownContact ? <Users className="h-4 w-4" /> : <PlusCircle className="h-4 w-4" />}
-                      </div>
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (isKnownContact) {
+                            setView("contacts");
+                            setActiveTab("contacts");
+                            setActiveContactKey(entry.relatedAddress);
+                          } else {
+                            openAddContactForAddress(entry.relatedAddress);
+                          }
+                        }}
+                        className={`mt-0.5 inline-flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full transition-transform hover:scale-105 active:scale-95 ${isKnownContact ? "bg-blue-50 text-blue-600 dark:bg-blue-900/20 dark:text-blue-400" : "bg-red-50 text-red-600 dark:bg-red-900/20 dark:text-red-400"}`}
+                        title={isKnownContact ? "View contact" : "Add to contacts"}
+                      >
+                        {isKnownContact ? <Users className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
+                      </button>
                       <div className="min-w-0">
                         <div className="mb-0.5 text-xs text-neutral-500 dark:text-neutral-400">
                           {directionIn ? "Received from" : "Sent to"}
@@ -2223,7 +2285,7 @@ function App() {
                       {directionIn ? "+" : "-"}
                       {formatAmount(Math.abs(entry.amount))}
                     </div>
-                  </button>
+                  </div>
 
                   {isExpanded && (
                     <div className="mt-1 flex flex-col gap-2 p-2 pt-0 animate-in fade-in slide-in-from-top-2 duration-200">

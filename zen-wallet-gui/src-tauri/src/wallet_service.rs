@@ -14,7 +14,7 @@ use zen_coin_lib::wallet_config::{ReceivedHistoryRecord, SentHistoryRecord, Wall
 
 const DEFAULT_NODE_ADDRESS: &str = "100.73.83.9:9000";
 
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, PartialEq)]
 pub enum WalletStatus {
     Uninitialized,
     Locked,
@@ -495,67 +495,6 @@ impl WalletService {
         };
 
         let mut config = wallet.config.write().await;
-        let excluded_output_hashes = config
-            .sent_history
-            .iter()
-            .flat_map(|record| record.owned_output_hashes.iter().cloned())
-            .collect::<std::collections::HashSet<_>>();
-
-        let mut changed = false;
-        for (address, utxo) in current_utxos {
-            let output_hash = utxo.hash().to_string();
-            if excluded_output_hashes.contains(&output_hash) {
-                continue;
-            }
-
-            if config
-                .received_history
-                .iter()
-                .any(|record| record.tx_id == output_hash)
-            {
-                continue;
-            }
-
-            let sender_address = self.resolve_sender(&config.default_node, &output_hash).await.unwrap_or(address);
-
-            config.received_history.push(ReceivedHistoryRecord {
-                tx_id: output_hash,
-                amount: utxo.value,
-                related_address: sender_address,
-                timestamp: Some(current_unix_timestamp()),
-            });
-            changed = true;
-        }
-
-        if changed {
-            config
-                .save(&wallet.config_path)
-                .map_err(|e| e.to_string())?;
-        }
-
-        Ok(())
-    }
-
-    async fn sync_received_history_with_config(
-        &self,
-        wallet: &Wallet,
-        config: &mut WalletConfig,
-    ) -> Result<(), String> {
-        let current_utxos = {
-            let state = wallet.state.read().await;
-            state
-                .utxos
-                .iter()
-                .flat_map(|(address, utxos)| {
-                    utxos
-                        .iter()
-                        .cloned()
-                        .map(|utxo| (address.clone(), utxo))
-                        .collect::<Vec<_>>()
-                })
-                .collect::<Vec<_>>()
-        };
-
         let excluded_output_hashes = config
             .sent_history
             .iter()
