@@ -170,7 +170,7 @@ impl WalletService {
                 Ok(())
             }
             _ => {
-                Err(format!("Could not connect to node at {}. Please check if the node is running.", new_addr))
+                Err(format!("Node connection failed at {}", new_addr))
             }
         }
     }
@@ -208,16 +208,13 @@ impl WalletService {
                         *stream = Some(connected);
                         return Ok(stream);
                     }
-                    Ok(Err(e)) => {
-                        last_error = format!("Failed to connect to {}: {}", addr, e);
-                    }
-                    Err(_) => {
-                        last_error = format!("Connection to {} timed out", addr);
+                    Ok(Err(_)) | Err(_) => {
+                        last_error = format!("Node connection failed at {}", addr);
                     }
                 }
             }
 
-            return Err(format!("Could not connect to any node. {}", last_error));
+            return Err(last_error);
         }
 
         Ok(stream)
@@ -270,10 +267,15 @@ impl WalletService {
     }
 
     pub async fn fetch_utxos(&self) -> Result<(), String> {
-        let wallet_lock = self.wallet.lock().await;
-        let wallet = wallet_lock.as_ref().ok_or("Wallet locked")?;
-        wallet.fetch_utxos().await.map_err(|e| e.to_string())?;
-        self.sync_received_history(wallet).await
+        let (wallet, node_addr) = {
+            let wallet_lock = self.wallet.lock().await;
+            let wallet = wallet_lock.clone().ok_or("Wallet locked")?;
+            let node_addr = wallet.config.read().await.default_node.clone();
+            (wallet, node_addr)
+        };
+
+        wallet.fetch_utxos().await.map_err(|_| format!("Node connection failed at {}", node_addr))?;
+        self.sync_received_history(&wallet).await
     }
 
     pub async fn send_transaction(&self, recipient_str: String, amount: u64, wallet_pin: String) -> Result<(), String> {

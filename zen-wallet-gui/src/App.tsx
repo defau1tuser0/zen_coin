@@ -490,13 +490,15 @@ function App() {
     const walletReady = isReadyWalletView(view);
     if (!walletReady) return;
 
-    // Slower refresh (10s) to be more mobile-friendly
+    const isConnectionError = errorMessage.includes("Node connection failed");
+    const intervalTime = isConnectionError ? 3000 : 10000;
+
     const interval = window.setInterval(() => {
       void refresh();
-    }, 10000);
+    }, intervalTime);
 
     return () => window.clearInterval(interval);
-  }, [view]);
+  }, [view, errorMessage]);
 
   useEffect(() => {
     let mounted = true;
@@ -731,9 +733,13 @@ function App() {
     try {
       const nextBalance = await invoke<number>("refresh_balance");
       setBalance(nextBalance);
-      // Clear connection errors on success
-      if (errorMessage && errorMessage.includes("Connection")) {
-          setErrorMessage("");
+      
+      // If we had an error and now succeeded, reload all data
+      if (errorMessage.toLowerCase().includes("connection failed") || errorMessage.toLowerCase().includes("timed out")) {
+        await loadWallet();
+        const node = await invoke<string>("get_node_address");
+        setErrorMessage("");
+        setStatusMessage(`Node Connected at ${node}`);
       }
     } catch (error) {
       setErrorMessage(String(error));
@@ -754,7 +760,7 @@ function App() {
         const nextBalance = await invoke<number>("refresh_balance");
         setBalance(nextBalance);
 
-        if (errorMessage && errorMessage.includes("Connection")) {
+        if (errorMessage && errorMessage.includes("Node connection failed")) {
           setErrorMessage("");
         }
 

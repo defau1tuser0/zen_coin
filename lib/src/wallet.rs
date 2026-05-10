@@ -22,6 +22,7 @@ pub struct WalletState {
     pub path_cache: HashMap<String, String>,
 }
 
+#[derive(Clone)]
 pub struct Wallet {
     pub config_path: PathBuf,
     pub config: Arc<RwLock<WalletConfig>>,
