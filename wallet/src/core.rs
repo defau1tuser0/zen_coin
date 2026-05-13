@@ -1,7 +1,6 @@
 use anyhow::Result;
 use kanal::Sender;
 use tokio::net::TcpStream;
-use tokio::sync::Mutex;
 
 use std::sync::Arc;
 
@@ -12,7 +11,6 @@ pub struct Core {
     pub wallet: Arc<Wallet>,
     pub runtime: tokio::runtime::Handle,
     pub tx_sender: Sender<(String, u64)>,
-    pub stream: Mutex<Option<TcpStream>>,
 }
 
 impl Core {
@@ -24,7 +22,6 @@ impl Core {
             wallet: Arc::new(wallet),
             runtime: tokio::runtime::Handle::current(),
             tx_sender,
-            stream: Mutex::new(None),
         })
     }
 
@@ -64,14 +61,6 @@ impl Core {
 
     pub async fn get_balance_async(&self) -> u64 {
         self.wallet.get_balance().await
-    }
-
-    pub fn get_balance_blocking(&self) -> u64 {
-        self.wallet.get_balance_blocking()
-    }
-
-    pub async fn get_address_async(&self) -> String {
-        self.wallet.get_current_address().await.unwrap_or_else(|_| "Unknown".to_string())
     }
 
     pub fn get_address_blocking(&self) -> String {

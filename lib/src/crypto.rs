@@ -4,7 +4,6 @@ use ecdsa::{
     signature::{Signer, Verifier},
     Signature as ECDSASignature, SigningKey, VerifyingKey,
 };
-use k256::elliptic_curve::sec1::ToEncodedPoint;
 use k256::Secp256k1;
 use serde::{Deserialize, Serialize};
 

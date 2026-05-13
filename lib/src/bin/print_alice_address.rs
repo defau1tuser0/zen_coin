@@ -1,3 +1,4 @@
+
 use zen_coin_lib::wallet::Wallet;
 
 #[tokio::main]

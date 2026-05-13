@@ -1,7 +1,6 @@
 use anyhow::Result;
 
 use std::panic;
-use std::path::PathBuf;
 
 use tracing::*;
 use tracing_appender::rolling::{RollingFileAppender, Rotation};
@@ -35,11 +34,6 @@ pub fn setup_panic_hook() {
 pub fn z_to_zen(z: u64) -> String {
     let zen = z as f64 / 100_000_000.0;
     format!("{} Zen", zen)
-}
-
-/// Make it big lmao
-pub fn big_mode_zen(core: &Core) -> String {
-    text_to_ascii_art::to_art(z_to_zen(core.get_balance_blocking()), "standard", 0, 0, 0).unwrap()
 }
 
 /// Async version for background tasks

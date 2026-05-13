@@ -781,7 +781,7 @@ function App() {
           setErrorMessage("");
         }
 
-        if (nextBalance > startingBalance) {
+        if (nextBalance !== startingBalance) {
           break;
         }
 
@@ -1923,17 +1923,20 @@ function App() {
     return (
       <div
         className="relative flex flex-1 flex-col px-6 pb-8 pt-10"
-        style={{ touchAction: "pan-x" }}
         onPointerDown={handleHomePointerDown}
         onPointerMove={handleHomePointerMove}
         onPointerUp={handleHomePointerEnd}
         onPointerCancel={handleHomePointerEnd}
       >
+        {/* Floating Refresh Indicator */}
         <div
-          className="pointer-events-none absolute left-1/2 top-4 z-10 -translate-x-1/2 transition-opacity duration-200"
-          style={{ opacity: pullDistance > 0 || isPullRefreshing ? 1 : 0 }}
+          className="pointer-events-none absolute left-1/2 z-50 -translate-x-1/2 transition-opacity duration-200"
+          style={{ 
+            top: `${Math.min(pullDistance, MAX_PULL_DISTANCE) - 40}px`,
+            opacity: pullDistance > 20 || isPullRefreshing ? 1 : 0 
+          }}
         >
-          <div className="flex h-10 w-10 items-center justify-center rounded-full bg-white/90 text-neutral-700 shadow-sm dark:bg-neutral-900/90 dark:text-neutral-200">
+          <div className="flex h-10 w-10 items-center justify-center rounded-full bg-white dark:bg-neutral-800 text-neutral-950 dark:text-white shadow-xl border border-neutral-100 dark:border-neutral-700 animate-in fade-in zoom-in duration-200">
             <RefreshCw
               className={`h-5 w-5 ${isPullRefreshing ? "animate-spin" : ""}`}
               style={isPullRefreshing ? undefined : { transform: `rotate(${pullDistance * 4}deg)` }}
@@ -1941,13 +1944,7 @@ function App() {
           </div>
         </div>
 
-        <div
-          className="flex flex-1 flex-col justify-between"
-          style={{
-            transform: `translateY(${pullDistance}px)`,
-            transition: isPullDragging || isPullRefreshing ? "none" : "transform 0.2s ease",
-          }}
-        >
+        <div className="flex flex-1 flex-col justify-between">
           <div className="flex flex-1 flex-col items-center justify-center text-center">
             <button 
               onClick={() => setShowFullBalance(!showFullBalance)}
