@@ -1,85 +1,234 @@
-Zen Coin is a Decentralized Peer-to-Peer Cryptocurrency. It's in a way a Basic demmy version of Bitcoin with less features. I'm making it as a Final year project.
+# Zen Coin
 
-\*\* Getting Started
+Zen Coin is a decentralized peer-to-peer cryptocurrency built as a final year project.
+It is essentially a simplified version of Bitcoin, designed to demonstrate the core principles of blockchain, wallets, mining, transactions, and simple decentralized networking without the full complexity of Bitcoin.
 
-\*\*\* Installing Rust
+---
 
-To run this project, you'll need to install Rust. We recommend using Rustup, the official Rust installer.
+# Features
 
-\*\*\*\* On Linux or macOS:
-[crypto.rs](lib/src/crypto.rs)
-Open a terminal and run:
+* Blockchain implementation from scratch
+* UTXO-based transaction model
+* Peer-to-peer decentralized node communication
+* Mining with Proof-of-Work
+* Transaction validation and propagation
+* CBOR-based blockchain persistence
+* TUI Wallet Interface
+* GUI Wallet (Tauri + Rust + TypeScript)
 
-#+BEGIN_SRC sh
+---
+
+# Tech Stack
+
+* Rust ==> Core Backend
+* Ratatui (for TUI wallet)
+* TypeScript ==> Frontend (GUI Wallet)
+* Tauri ==> Connecting Backend and Frontend
+* HTML/CSS
+
+---
+
+# Getting Started
+
+## 1. Install Rust
+
+To run this project, Rust must be installed.
+
+We recommend using **Rustup**, the official Rust installer.
+
+Official website: [https://rustup.rs/](https://rustup.rs/)
+
+---
+
+### Linux / macOS
+
+Open terminal and run:
+
+```sh
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-#+END_SRC
+```
 
-Follow the on-screen instructions to complete the installation.
+Follow the on-screen instructions.
 
-\*\*\*\* On Windows:
+After installation, restart your terminal.
 
-1. Download the Rustup installer from [[https://rustup.rs/][rustup.rs]].
-2. Run the installer and follow the on-screen instructions.
+---
 
-After installation, restart your terminal or command prompt.
+### Windows
 
-\*\*\* Compiling and Running the Project
+1. Visit: [https://rustup.rs/](https://rustup.rs/)
+2. Download the Rustup installer
+3. Run the installer
+4. Follow the on-screen instructions
 
-1. Clone this repository:
-   #+BEGIN_SRC sh
-   git clone https://github.com/defau1tuser0/zen_coin
-   cd zen_coin
-   #+END_SRC
+After installation, restart Command Prompt / PowerShell.
 
-2. Compile the project:
-   #+BEGIN_SRC sh
-   cargo build --release
-   #+END_SRC
+---
 
-3. Run the node:
-   #+BEGIN_SRC sh
-   cargo run --release --bin node -- [OPTIONS] [INITIAL_NODES...]
-   #+END_SRC
+# 2. Clone the Repository
 
-   Options:
-   - =--port <PORT>=: Set the port number (default: 9000)
-   - =--blockchain-file <FILE>=: Set the blockchain file location (default: "./blockchain.cbor")
+```sh
+git clone https://github.com/defau1tuser0/zen_coin.git
+cd zen_coin
+```
 
-   Example:
-   #+BEGIN_SRC sh
-   cargo run --release --bin node -- --port 9000 --blockchain-file ./my_blockchain.cbor 127.0.0.1:9001 127.0.0.1:9002
-   #+END_SRC
+---
 
-4. Generate keys:
-   #+BEGIN_SRC sh
-   cargo run --bin key_gen <KEY_ADDRESS>
-   #+END_SRC
+# 3. Build the Project
 
-   Example:
-   #+BEGIN_SRC sh
-   cargo run --bin key_gen keys/alice
-   #+END_SRC
+Compile the full project:
 
-5. Run the miner:
-   #+BEGIN_SRC sh
-   cargo run --release --bin miner -- --profile <profile_name>
-   #+END_SRC
+```sh
+cargo build --release
+```
 
-   Example:
-   #+BEGIN_SRC sh
-   cargo run --release --bin miner -- --address 127.0.0.1:9000 --profile alice
-   #+END_SRC
+---
 
-6. Run the wallet:
-   #+BEGIN_SRC sh
-   cargo run --release --bin wallet -- [OPTIONS]
-   #+END_SRC
+# Running the System
 
-   Options:
-   - =-c, --config <FILE>=: Set the wallet config file (default: "wallet_config.toml")
-   - =-n, --node <ADDRESS>=: Set the node address
+The recommended order is:
 
-   Example:
-   #+BEGIN_SRC sh
-   cargo run --release --bin wallet -- --profile alice
-   #+END_SRC
+1. Start Node
+2. Generate Wallet Keys
+3. Start Miner
+4. Start Wallet
+
+---
+
+# 4. Run the Node
+
+```sh
+cargo run --release --bin node -- [OPTIONS] [INITIAL_NODES...]
+```
+
+## Options
+
+| Option                     | Description                                            |
+| -------------------------- | ------------------------------------------------------ |
+| `--port <PORT>`            | Set port number (default: `9000`)                      |
+| `--blockchain-file <FILE>` | Blockchain storage file (default: `./blockchain.cbor`) |
+
+## Example
+
+```sh
+cargo run --release --bin node -- \
+  --port 9000 \
+  --blockchain-file ./my_blockchain.cbor \
+  127.0.0.1:9001 \
+  127.0.0.1:9002
+```
+
+---
+
+# 6. Run the Miner
+
+```sh
+cargo run --release --bin miner -- \
+  --address <NODE_ADDRESS> \
+  --profile <PROFILE_NAME>
+```
+
+## Example
+
+```sh
+cargo run --release --bin miner -- \
+  --address 127.0.0.1:9000 \
+  --profile alice
+```
+
+This allows mining rewards to be sent to your wallet.
+
+---
+
+# 7. Run the Wallet
+
+```sh
+cargo run --release --bin wallet -- [OPTIONS]
+```
+
+## Options
+
+| Option                 | Description                                        |
+| ---------------------- | -------------------------------------------------- |
+| `-c, --config <FILE>`  | Wallet config file (default: `wallet_config.toml`) |
+| `-n, --node <ADDRESS>` | Node address                                       |
+
+## Example
+
+```sh
+cargo run --release --bin wallet -- \
+  --profile alice
+```
+
+---
+
+# GUI Wallet
+
+```sh
+cd zen-wallet-gui
+```
+```sh
+pnpm tauri dev
+```
+
+## APK build(Android Studio required)
+
+```sh
+cd zen-wallet-gui
+```
+```sh
+pnpm vite build; pnpm tauri android build --release --target <processor_architecture>
+```
+## Example
+
+```sh
+pnpm vite build; pnpm tauri android build --release --target aarch64
+```
+
+If --release'd apk isn't working for some reason try --debug
+
+---
+
+# Project Structure
+
+```text
+zen_coin/
+│
+├── lib/              # Core blockchain logic
+├── node/             # P2P node implementation
+├── miner/            # Mining system
+├── wallet/           # Wallet system
+├── gui-wallet/       # Tauri GUI wallet
+│
+└── blockchain.cbor   # Persistent blockchain storage
+```
+
+---
+
+# Educational Purpose
+
+Zen Coin is not intended for production use.
+
+It is built for:
+
+* learning Bitcoin architecture
+* understanding blockchain internals
+* studying UTXO transaction systems
+* exploring decentralized networking
+* academic final year project demonstration
+
+---
+
+# Author: I
+
+Developed as a Final Year BCA Project
+
+**Project Name:** Zen Coin
+**Inspired by:** Bitcoin
+**Reference:** 
+* https://braiins.com/books/building-bitcoin-in-rust
+* https://guide.summerofbitcoin.org/the-proposal-round/getting-started-with-bitcoin
+
+Also used Vibe conding heavily via Codex and Gemini CLI.
+
+---
