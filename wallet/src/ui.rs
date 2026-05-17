@@ -137,7 +137,7 @@ fn finish_onboarding(siv: &mut Cursive, core: Arc<Core>, mnemonic: String, balan
 
 fn setup_siv(siv: &mut Cursive, core: Arc<Core>, balance_content: TextContent) {
     siv.set_autorefresh(true);
-    siv.set_window_title("ZEN wallet".to_string());
+    siv.set_window_title("Zen Coin Wallet".to_string());
     siv.add_global_callback('q', |s| s.quit());
     setup_menubar(siv, core.clone());
     setup_layout(siv, core, balance_content);

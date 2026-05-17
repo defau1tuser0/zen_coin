@@ -81,5 +81,5 @@ After installation, restart your terminal or command prompt.
 
    Example:
    #+BEGIN_SRC sh
-   cargo run --release --bin wallet -- --config alice_wallet_config.toml --node 127.0.0.1:9000
+   cargo run --release --bin wallet -- --profile alice
    #+END_SRC

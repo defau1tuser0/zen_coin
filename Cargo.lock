@@ -6822,7 +6822,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "zen-wallet-gui"
+name = "zen-coin-wallet"
 version = "0.1.0"
 dependencies = [
  "anyhow",

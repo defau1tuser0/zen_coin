@@ -450,17 +450,39 @@ impl WalletService {
         let msg = zen_coin_lib::network::Message::AskDifference(0);
         msg.send_async(&mut stream).await.map_err(|e| e.to_string())?;
 
-        let response = zen_coin_lib::network::Message::receive_async(&mut stream).await.map_err(|e| e.to_string())?;
-        let height = match response {
-            zen_coin_lib::network::Message::Difference(count) => count as usize,
+        let response = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            zen_coin_lib::network::Message::receive_async(&mut stream)
+        )
+        .await
+        .map_err(|_| "Timeout waiting for Difference response".to_string())?
+        .map_err(|e| e.to_string())?;
+
+        let count = match response {
+            zen_coin_lib::network::Message::Difference(c) => c as usize,
             _ => return Err("Unexpected response for AskDifference".to_string()),
         };
 
-        for i in (0..=height).rev() {
+        if count == 0 {
+            return Err("Blockchain is empty".to_string());
+        }
+
+        // Search from latest block backwards. Limit to last 200 blocks to prevent hanging.
+        let start_idx = count.saturating_sub(1);
+        let end_idx = count.saturating_sub(200);
+
+        for i in (end_idx..=start_idx).rev() {
             let req = zen_coin_lib::network::Message::FetchBlock(i);
             req.send_async(&mut stream).await.map_err(|e| e.to_string())?;
 
-            let res = zen_coin_lib::network::Message::receive_async(&mut stream).await.map_err(|e| e.to_string())?;
+            let res = tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                zen_coin_lib::network::Message::receive_async(&mut stream)
+            )
+            .await
+            .map_err(|_| format!("Timeout fetching block {}", i))?
+            .map_err(|e| e.to_string())?;
+
             match res {
                 zen_coin_lib::network::Message::NewBlock(block) => {
                     for tx in block.transactions {
@@ -477,13 +499,14 @@ impl WalletService {
             }
         }
         
-        Err("Sender not found in blockchain".to_string())
+        Err("Sender not found in recent blocks".to_string())
     }
 
     async fn sync_received_history(&self, wallet: &Wallet) -> Result<(), String> {
-        let current_utxos = {
+        let (current_utxos, path_cache, mut received_history, sent_history, default_node) = {
             let state = wallet.state.read().await;
-            state
+            let config = wallet.config.read().await;
+            let utxos = state
                 .utxos
                 .iter()
                 .flat_map(|(address, utxos)| {
@@ -493,15 +516,14 @@ impl WalletService {
                         .map(|utxo| (address.clone(), utxo))
                         .collect::<Vec<_>>()
                 })
-                .collect::<Vec<_>>()
+                .collect::<Vec<_>>();
+            (utxos, state.path_cache.clone(), config.received_history.clone(), config.sent_history.clone(), config.default_node.clone())
         };
 
-        let mut config = wallet.config.write().await;
-        let excluded_output_hashes = config
-            .sent_history
+        let excluded_output_hashes: std::collections::HashSet<_> = sent_history
             .iter()
             .flat_map(|record| record.owned_output_hashes.iter().cloned())
-            .collect::<std::collections::HashSet<_>>();
+            .collect();
 
         let mut changed = false;
         for (address, utxo) in current_utxos {
@@ -510,17 +532,29 @@ impl WalletService {
                 continue;
             }
 
-            if config
-                .received_history
-                .iter()
-                .any(|record| record.tx_id == output_hash)
-            {
+            // Also exclude if it's a known change address
+            if let Some(path) = path_cache.get(&address) {
+                if path.contains("/1/") {
+                    continue;
+                }
+            }
+
+            if let Some(existing) = received_history.iter_mut().find(|record| record.tx_id == output_hash) {
+                // If it was recorded with a fallback or Unknown address, try to re-resolve it
+                if existing.related_address == "Unknown" || existing.related_address == address {
+                    if let Ok(new_sender) = self.resolve_sender(&default_node, &output_hash).await {
+                        if new_sender != existing.related_address {
+                            existing.related_address = new_sender;
+                            changed = true;
+                        }
+                    }
+                }
                 continue;
             }
 
-            let sender_address = self.resolve_sender(&config.default_node, &output_hash).await.unwrap_or(address);
+            let sender_address = self.resolve_sender(&default_node, &output_hash).await.unwrap_or_else(|_| "Unknown".to_string());
 
-            config.received_history.push(ReceivedHistoryRecord {
+            received_history.push(ReceivedHistoryRecord {
                 tx_id: output_hash,
                 amount: utxo.value,
                 related_address: sender_address,
@@ -530,9 +564,9 @@ impl WalletService {
         }
 
         if changed {
-            config
-                .save(&wallet.config_path)
-                .map_err(|e| e.to_string())?;
+            let mut config = wallet.config.write().await;
+            config.received_history = received_history;
+            config.save(&wallet.config_path).map_err(|e| e.to_string())?;
         }
 
         Ok(())
