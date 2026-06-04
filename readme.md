@@ -5,6 +5,22 @@ It is essentially a simplified version of Bitcoin, designed to demonstrate the c
 
 ---
 
+# Demo
+
+
+* GUI Wallet:
+  
+https://github.com/user-attachments/assets/09b5110f-362b-4c70-b952-e4ad461bd462
+
+* TUI Wallet:
+  
+https://github.com/user-attachments/assets/ecefce81-9551-4ff2-8ed7-7e694e30efca
+
+
+
+
+---
+
 # Features
 
 * Blockchain implementation from scratch
